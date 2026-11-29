@@ -7,6 +7,7 @@ const notificationSchema = new mongoose.Schema({
   type: { type: String, default: "info" }, // "new_appointment", "upcoming_appointment", etc.
   citaId: { type: mongoose.Schema.Types.ObjectId, ref: "Cita" },
   identificadorPaciente: { type: String },
+  descartadoPor: [{ type: String }],
   createdAt: { type: Date, default: Date.now },
   clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', required: true }
 });

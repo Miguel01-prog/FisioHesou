@@ -44,8 +44,18 @@ export default function Sidebar({
     loadModules();
   }, []);
 
-  const renderIcon = (iconName) => {
-    const IconComponent = Icons[iconName] || Icons.FiGrid;
+  const renderIcon = (iconName, moduleKey) => {
+    let IconComponent = Icons[iconName];
+
+    // Fallbacks inteligentes según el módulo para garantizar iconos apropiados
+    if (!IconComponent || (moduleKey === "suscripciones" && iconName === "FiLock")) {
+      if (moduleKey === "finanzas") IconComponent = Icons.FiDollarSign;
+      else if (moduleKey === "suscripciones") IconComponent = Icons.FiUserCheck;
+      else if (moduleKey === "movimientos_caja" || moduleKey === "movimientos-caja") IconComponent = Icons.FiDollarSign;
+      else if (moduleKey === "planesycostos" || moduleKey === "planes") IconComponent = Icons.FiTag;
+      else IconComponent = Icons[iconName] || Icons.FiGrid;
+    }
+
     return <IconComponent />;
   };
 
@@ -55,7 +65,7 @@ export default function Sidebar({
   };
 
   const getNavItemsByRole = (role) => {
-    const clientModules = user?.client?.modules || ["agenda", "pacientes", "bloquear"];
+    const clientModules = user?.client?.modules || ["agenda", "pacientes", "bloquear", "finanzas", "suscripciones", "movimientos_caja"];
     const patientLabel = user?.client?.patientLabelPlural || "Pacientes";
     const specialistLabel = user?.client?.specialistLabelPlural || "Especialistas";
 
@@ -66,6 +76,20 @@ export default function Sidebar({
           { label: 'Negocios SaaS', icon: <FiSettings />, path: '/admin/clinicas' },
           { label: 'Usuarios', icon: <FiUsers />, path: '/admin/users' },
           { label: 'Módulos', icon: <FiCpu />, path: '/admin/modules' }
+        ];
+      case 'recepcionista':
+        return [
+          { label: 'Dashboard de Cobros', icon: <FiGrid />, path: '/recepcionista' },
+          { label: 'Agenda de Citas', icon: <FiCalendar />, path: '/recepcionista/agenda' },
+          {
+            label: 'Configuración',
+            icon: <FiSettings />,
+            path: '#',
+            children: [
+              { label: 'Bloquear días', icon: <FiClock />, path: '/recepcionista/bloquear' },
+              { label: 'Ejercicios', icon: <FiActivity />, path: '/recepcionista/ejercicios' }
+            ]
+          }
         ];
       case 'fisioterapeuta':
       case 'nutriologa': {
@@ -78,10 +102,13 @@ export default function Sidebar({
         const modulesToMap = allModules.length > 0 ? allModules : [
           { key: "agenda", label: "Citas", path: "agenda", icon: "FiCalendar", active: true, parentKey: null },
           { key: "pacientes", label: patientLabel, path: "pacientes", icon: "FiUsers", active: true, parentKey: null },
+          { key: "finanzas", label: "Finanzas", path: "#", icon: "FiDollarSign", active: true, parentKey: null },
+          { key: "movimientos_caja", label: "Movimientos de Caja", path: "movimientos-caja", icon: "FiDollarSign", active: true, parentKey: "finanzas" },
+          { key: "suscripciones", label: "Suscripción de Pacientes", path: "suscripciones-pacientes", icon: "FiUserCheck", active: true, parentKey: "finanzas" },
           { key: "configuracion", label: "Configuración", path: "#", icon: "FiSettings", active: true, parentKey: null },
           { key: "bloquear", label: "Bloquear días", path: "bloquear", icon: "FiClock", active: true, parentKey: "configuracion" },
           { key: "ejercicios", label: "Ejercicios", path: "ejercicios", icon: "FiActivity", active: true, parentKey: "configuracion" },
-          { key: "planesycostos", label: "Planes y Costos", path: "planes", icon: "FiDollarSign", active: true, parentKey: "configuracion" },
+          { key: "planesycostos", label: "Planes y Costos", path: "planes", icon: "FiTag", active: true, parentKey: "configuracion" },
           { key: "antecedentes", label: "Antecedentes", path: "antecedentes", icon: "FiBookOpen", active: true, parentKey: "configuracion" }
         ];
 
@@ -116,7 +143,7 @@ export default function Sidebar({
                 if (!alreadyExists) {
                   childrenMap[m.parentKey].push({
                     label,
-                    icon: renderIcon(m.icon || "FiDollarSign"),
+                    icon: renderIcon(m.icon, m.key),
                     path: `/${role}/${targetPath}`
                   });
                 }
@@ -125,14 +152,27 @@ export default function Sidebar({
           }
         });
 
-        // 2. Construir la navegación principal
+        // 2. Ordenar los módulos principales: Citas/Agenda primero, Pacientes, Finanzas, y Configuración siempre al final
+        const getPriority = (pm) => {
+          const key = (pm.key || "").toLowerCase();
+          const label = (pm.label || "").toLowerCase();
+          if (key === "configuracion" || label.includes("config")) return 999;
+          if (key === "agenda" || label.includes("cita")) return 1;
+          if (key === "pacientes" || label.includes("paciente")) return 2;
+          if (key === "finanzas" || label.includes("finanz")) return 3;
+          return 50;
+        };
+
+        parentModules.sort((a, b) => getPriority(a) - getPriority(b));
+
+        // 3. Construir la navegación principal
         parentModules.forEach((pm) => {
           if (pm.path === "#") {
             const children = childrenMap[pm.key] || [];
             if (children.length > 0) {
               items.push({
                 label: pm.label,
-                icon: renderIcon(pm.icon),
+                icon: renderIcon(pm.icon, pm.key),
                 path: "#",
                 children
               });
@@ -144,14 +184,28 @@ export default function Sidebar({
 
               items.push({
                 label,
-                icon: renderIcon(pm.icon),
+                icon: renderIcon(pm.icon, pm.key),
                 path: `/${role}/${pm.path}`
               });
             }
           }
         });
 
-        return items;
+        // Asegurar estrictamente que Configuración sea el último elemento en aparecer en el sidebar
+        const regularItems = [];
+        const configItems = [];
+        items.forEach((it) => {
+          const isConfig =
+            (it.label && it.label.toLowerCase().includes("configura")) ||
+            (it.path && it.path.toLowerCase().includes("configura"));
+          if (isConfig) {
+            configItems.push(it);
+          } else {
+            regularItems.push(it);
+          }
+        });
+
+        return [...regularItems, ...configItems];
       }
       default:
         return [];
@@ -159,6 +213,15 @@ export default function Sidebar({
   };
 
   const menuItems = getNavItemsByRole(user?.role);
+
+  // Auto-expandir submenu si ruta hija esta activa
+  useEffect(() => {
+    menuItems.forEach((item, index) => {
+      if (item.children && item.children.some(c => isActive(c.path))) {
+        setActiveSubmenu(index);
+      }
+    });
+  }, [location.pathname]);
 
   const handleSubmenuToggle = (index, e) => {
     e.preventDefault();
@@ -180,7 +243,7 @@ export default function Sidebar({
     if (!path) return false;
 
     // Dashboard matches exact path
-    if (['/admin', '/fisioterapeuta', '/nutriologa'].includes(path)) {
+    if (['/admin', '/fisioterapeuta', '/nutriologa', '/recepcionista'].includes(path)) {
       return location.pathname === path;
     }
 
@@ -196,14 +259,14 @@ export default function Sidebar({
       return isPlanesRoute;
     }
 
-    // Keep "Pacientes" highlighted ONLY when browsing patient details (NEVER on clinic-wide Planes y Costos)
+    // Keep "Pacientes" highlighted ONLY when browsing patient details (NEVER on clinic-wide Planes y Costos or Finanzas)
     if (path.endsWith('/pacientes')) {
-      if (isPlanesRoute) {
+      if (isPlanesRoute || location.pathname.includes('suscripciones')) {
         return false;
       }
       return (
         location.pathname === path ||
-        location.pathname.includes('/paciente') ||
+        location.pathname.includes('/paciente/') ||
         location.pathname.includes('/historial') ||
         location.pathname.includes('/nota') ||
         location.pathname.includes('/planes-paciente') ||
@@ -252,21 +315,8 @@ export default function Sidebar({
 
         {/* Header - Clinic Branding */}
         <div className="sidebar-header">
-          <div className="sidebar-brand-wrapper" style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-            {user?.client?.logo ? (
-              <img
-                src={user.client.logo}
-                alt="Logo"
-                style={{ width: "34px", height: "34px", borderRadius: "50%", objectFit: "contain", flexShrink: 0 }}
-              />
-            ) : (
-              <img
-                src="/logo_hesou.svg"
-                alt="HESOU"
-                style={{ width: "38px", height: "38px", objectFit: "contain", flexShrink: 0 }}
-              />
-            )}
-            {!isCollapsed && (
+          <div className="sidebar-brand-wrapper" style={{ display: "flex", alignItems: "center", width: "100%", justifyContent: isCollapsed ? "center" : "flex-start" }}>
+            {!isCollapsed ? (
               <div style={{ display: "flex", flexDirection: "column", overflow: "hidden" }}>
                 <span className="brand-name" style={{ fontSize: "1.05rem", fontWeight: "700", color: titleColor || "inherit", lineHeight: "1.25" }}>
                   {brandTitle}
@@ -277,6 +327,10 @@ export default function Sidebar({
                   </span>
                 )}
               </div>
+            ) : (
+              <span className="brand-name" style={{ fontSize: "1.15rem", fontWeight: "800", color: titleColor || "inherit" }}>
+                {brandTitle ? brandTitle.charAt(0).toUpperCase() : "H"}
+              </span>
             )}
           </div>
 

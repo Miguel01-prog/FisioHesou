@@ -3,6 +3,10 @@ import Cita from "../models/cita.model.js";
 import HistorialPacientes from "../models/historial-pacientes.model.js";
 import Nota from "../models/notas.model.js";
 import PlanTratamiento from "../models/plan-tratamiento.model.js";
+import PlanCosto from "../models/plaes-costos.models.js";
+import SuscripcionPaciente from "../models/suscripcion-paciente.model.js";
+import MovimientoCaja from "../models/movimiento-caja.model.js";
+import Notification from "../models/notification.model.js";
 import crypto from "crypto";
 import mongoose from "mongoose";
 
@@ -10,13 +14,34 @@ export const obtenerTodosPacientes = async (req, res) => {
   console.log("- Obteniendo todos los pacientes...");
   try {
     const filter = req.user.role === 'superadmin' ? {} : { clientId: req.user.clientId };
-    const pacientes = await Paciente.find(filter).sort({ nombres: 1 });
+    const pacientes = await Paciente.find(filter).sort({ nombres: 1 }).lean();
 
     if (!pacientes.length) {
       return res.status(404).json({ message: "No hay pacientes registrados" });
     }
 
-    res.json(pacientes);
+    const ids = pacientes.map(p => p.identificadorPaciente).filter(Boolean);
+    const suscripciones = await SuscripcionPaciente.find({
+      identificadorPaciente: { $in: ids },
+      ...(req.user.role === 'superadmin' ? {} : { clientId: req.user.clientId })
+    }).sort({ createdAt: -1 }).lean();
+
+    const mapSuscripciones = {};
+    for (const sub of suscripciones) {
+      const id = sub.identificadorPaciente;
+      if (!mapSuscripciones[id]) {
+        mapSuscripciones[id] = sub;
+      } else if (mapSuscripciones[id].estado !== 'activo' && sub.estado === 'activo') {
+        mapSuscripciones[id] = sub;
+      }
+    }
+
+    const pacientesConPlan = pacientes.map(p => ({
+      ...p,
+      suscripcion: mapSuscripciones[p.identificadorPaciente] || null
+    }));
+
+    res.json(pacientesConPlan);
   } catch (err) {
     console.error("Error al obtener pacientes:", err);
     res.status(500).json({ message: "Error al obtener pacientes" });
@@ -94,10 +119,26 @@ export const obtenerPacientesSinNota = async (req, res) => {
 export const crearPaciente = async (req, res) => {
   console.log("- Creando nuevo paciente manualmente...");
   try {
-    const { nombres, apellidoPaterno, apellidoMaterno, edad, telefono, email, area } = req.body;
+    const {
+      nombres,
+      apellidoPaterno,
+      apellidoMaterno,
+      edad,
+      telefono,
+      email,
+      area,
+      planId,
+      estadoPago = "pendiente",
+      montoPagado = 0,
+      metodoPago = "efectivo"
+    } = req.body;
 
     if (!nombres || !apellidoPaterno || !edad || !telefono || !area) {
       return res.status(400).json({ message: "Los campos Nombres, Apellido Paterno, Edad, Teléfono y Área son requeridos" });
+    }
+
+    if (!planId) {
+      return res.status(400).json({ message: "Es obligatorio asignar un plan o costo al registrar al paciente." });
     }
 
     const cleanEmail = email ? email.trim().toLowerCase() : "";
@@ -147,7 +188,87 @@ export const crearPaciente = async (req, res) => {
       clientId: req.user.clientId
     });
 
-    res.status(201).json({ message: "Paciente registrado correctamente", paciente: nuevoPaciente });
+    let suscripcionCreada = null;
+
+    // Asignación de plan o costo del catálogo si se proporcionó
+    if (planId) {
+      const plan = await PlanCosto.findOne({
+        _id: planId,
+        clientId: req.user.clientId
+      });
+
+      if (plan) {
+        const numMontoPagado = estadoPago === "pagado" ? plan.costo : (Number(montoPagado) || 0);
+        const saldoPend = Math.max(0, plan.costo - numMontoPagado);
+        const finalEstadoPago = saldoPend === 0 ? "pagado" : (numMontoPagado > 0 ? "parcial" : "pendiente");
+
+        suscripcionCreada = await SuscripcionPaciente.create({
+          clientId: req.user.clientId,
+          pacienteId: nuevoPaciente._id,
+          identificadorPaciente: nuevoPaciente.identificadorPaciente,
+          pacienteNombre: `${nuevoPaciente.nombres} ${nuevoPaciente.apellidoPaterno} ${nuevoPaciente.apellidoMaterno || ""}`.trim(),
+          pacienteTelefono: nuevoPaciente.telefono || "",
+          planId: plan._id,
+          planNombre: plan.nombre,
+          tipoServicio: plan.tipo || "sesion",
+          area: plan.area || nuevoPaciente.area || "general",
+          costoTotal: plan.costo,
+          montoPagado: numMontoPagado,
+          saldoPendiente: saldoPend,
+          estadoPago: finalEstadoPago,
+          metodoPago: metodoPago || "efectivo",
+          sesionesTotales: plan.sesiones || 1,
+          sesionesUsadas: 0,
+          sesionesRestantes: plan.sesiones || 1,
+          estado: "activo",
+          fechaInicio: new Date(),
+          historialPagos: numMontoPagado > 0 ? [{
+            fecha: new Date(),
+            monto: numMontoPagado,
+            metodoPago: metodoPago || "efectivo",
+            nota: "Pago registrado al dar de alta al paciente"
+          }] : []
+        });
+
+        // Si se pagó de inmediato, registrar ingreso en MovimientoCaja
+        if (numMontoPagado > 0) {
+          await MovimientoCaja.create({
+            clientId: req.user.clientId,
+            tipo: "ingreso",
+            categoria: plan.tipo === "paquete" ? "paquete" : "consulta",
+            monto: numMontoPagado,
+            metodoPago: metodoPago || "efectivo",
+            concepto: `Pago de ${plan.nombre}`,
+            identificadorPaciente: nuevoPaciente.identificadorPaciente,
+            pacienteNombre: `${nuevoPaciente.nombres} ${nuevoPaciente.apellidoPaterno}`.trim(),
+            suscripcionId: suscripcionCreada._id,
+            sesionDescontada: false,
+            usuarioId: req.user._id || req.user.id,
+            usuarioNombre: req.user.username || req.user.name || "Usuario",
+            area: nuevoPaciente.area,
+            fecha: new Date(),
+            notas: "Pago inicial al registrar paciente"
+          });
+        } else {
+          // Generar notificación de cobro pendiente urgente
+          const areaNotif = nuevoPaciente.area === "nutriologa" || nuevoPaciente.area === "nutricion" ? "nutriologa" : "fisioterapeuta";
+          await Notification.create({
+            title: "Cobro de Paquete Pendiente",
+            description: `El nuevo paciente ${nuevoPaciente.nombres} ${nuevoPaciente.apellidoPaterno} fue registrado con el plan ${plan.nombre} por $${saldoPend} MXN pendiente de cobro.`,
+            area: areaNotif,
+            type: "pending_payment",
+            identificadorPaciente: nuevoPaciente.identificadorPaciente,
+            clientId: req.user.clientId
+          });
+        }
+      }
+    }
+
+    res.status(201).json({
+      message: "Paciente registrado correctamente",
+      paciente: nuevoPaciente,
+      suscripcion: suscripcionCreada
+    });
   } catch (err) {
     console.error("Error al crear paciente:", err);
     res.status(500).json({ message: "Error al registrar el paciente", error: err.message });

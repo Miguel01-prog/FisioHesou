@@ -202,6 +202,24 @@ router.put('/profile', verifyToken, async (req, res) => {
       return res.status(404).json({ message: 'Usuario no encontrado' });
     }
 
+    // Restriccion: Recepcionista solo puede actualizar su contrasena
+    if (user.role === 'recepcionista') {
+      if (newPassword) {
+        if (newPassword.length < 6) {
+          return res.status(400).json({ message: 'La nueva contraseña debe tener al menos 6 caracteres' });
+        }
+        const hashedPassword = await bcrypt.hash(newPassword, 10);
+        user.password = hashedPassword;
+        await user.save();
+        return res.json({
+          message: 'Contraseña actualizada correctamente',
+          user: { name: user.name, email: user.email, role: user.role }
+        });
+      } else {
+        return res.status(400).json({ message: 'Ingresa una nueva contraseña para actualizar' });
+      }
+    }
+
     if (name) user.name = name;
     
     if (email && email.toLowerCase() !== user.email.toLowerCase()) {

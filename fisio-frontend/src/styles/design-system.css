@@ -1320,7 +1320,9 @@ hr {
 
 @media (max-width: 480px) {
   .patient-mobile-accordion-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 0.5rem;
+    padding: 0.6rem;
   }
 
   .patient-mobile-accordion-actions {
@@ -3491,4 +3493,14 @@ body:has(.modal-backdrop, .mobile-day-modal-overlay) #root {
     width: 100% !important;
     justify-content: center;
   }
+}
+
+
+/* Ensure select inputs never have their text squashed by heavy vertical padding */
+select.input {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+  height: 44px;
+  line-height: normal;
+  cursor: pointer;
 }

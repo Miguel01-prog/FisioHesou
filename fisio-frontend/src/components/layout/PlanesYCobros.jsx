@@ -137,7 +137,7 @@ export default function PlanesYCobros() {
 
       if (planEditando) {
         await api.put(`/costos-planes/${planEditando._id}`, payload);
-        showSuccess("Plan Actualizado", `El plan "${nombre}" fue modificado correctamente.`);
+        showSuccess("Plan Actualizado", `El plan "${nombre}" y los cobros de los pacientes asociados se sincronizaron automáticamente.`);
       } else {
         await api.post("/costos-planes", payload);
         showSuccess("Plan Creado", `Se creó el plan "${nombre}" correctamente.`);
@@ -172,15 +172,22 @@ export default function PlanesYCobros() {
 
   const handleEliminarPlan = async (plan) => {
     const confirmado = await showConfirm(
-      "¿Eliminar Plan / Costo?",
-      `¿Confirmas que deseas eliminar el plan "${plan.nombre}"? Esta acción no se puede deshacer.`
+      "¿Eliminar Plan / Tarifa?",
+      `¿Confirmas que deseas eliminar "${plan.nombre}"? Si existen pacientes asignados a este cobro en Finanzas, se enviará una notificación al sistema para reasignarlos a un plan activo.`
     );
     if (!confirmado) return;
 
     try {
-      await api.delete(`/costos-planes/${plan._id}`);
+      const res = await api.delete(`/costos-planes/${plan._id}`);
       setPlanes((prev) => prev.filter((p) => p._id !== plan._id));
-      showSuccess("Plan Eliminado", `El plan "${plan.nombre}" ha sido eliminado.`);
+      if (res.data?.pacientesAfectados > 0) {
+        showSuccess(
+          "Plan Eliminado - Reasignación Notificada",
+          `El plan fue eliminado. Se envió una notificación al sistema para reasignar a ${res.data.pacientesAfectados} paciente(s) a un nuevo plan o suscripción en Finanzas.`
+        );
+      } else {
+        showSuccess("Plan Eliminado", `El plan "${plan.nombre}" ha sido eliminado.`);
+      }
     } catch (err) {
       console.error("Error al eliminar plan:", err);
       showError("Error", "No se pudo eliminar el plan seleccionado.");
@@ -245,7 +252,7 @@ export default function PlanesYCobros() {
         return { label: "Paquete de Sesiones", color: "#6366f1", bg: "rgba(99, 102, 241, 0.12)" };
       case "sesion":
       default:
-        return { label: "Sesión Individual", color: "#10b981", bg: "rgba(16, 185, 129, 0.12)" };
+        return { label: "Monto por Consulta", color: "#10b981", bg: "rgba(16, 185, 129, 0.12)" };
     }
   };
 
@@ -669,22 +676,6 @@ export default function PlanesYCobros() {
         <div className="planes-header-card">
           <div className="planes-title-area">
             <div style={{ display: "flex", alignItems: "center", gap: "12px", marginBottom: "6px" }}>
-              <div
-                style={{
-                  width: "44px",
-                  height: "44px",
-                  borderRadius: "12px",
-                  background: "var(--primary-light, rgba(99, 102, 241, 0.12))",
-                  color: "var(--primary, #6366f1)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontSize: "1.25rem",
-                  boxShadow: "var(--shadow-sm)"
-                }}
-              >
-                <FaDollarSign />
-              </div>
               <h2 className="title_card" style={{ margin: 0, fontSize: "1.55rem" }}>
                 Planes y Costos del Sistema
               </h2>
@@ -739,7 +730,6 @@ export default function PlanesYCobros() {
             <h3 style={{ margin: "2px 0 0 0", fontSize: "1.45rem", fontWeight: 800, color: "var(--text-main)" }}>
               {stats.paquetes}
             </h3>
-            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>Multi-sesiones</span>
           </div>
         </div>
 
@@ -748,11 +738,10 @@ export default function PlanesYCobros() {
             <FaCalendarCheck />
           </div>
           <div>
-            <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 600 }}>Sesiones Individuales</span>
+            <span style={{ fontSize: "0.78rem", color: "var(--text-muted)", fontWeight: 600 }}>Monto por Consulta</span>
             <h3 style={{ margin: "2px 0 0 0", fontSize: "1.45rem", fontWeight: 800, color: "var(--text-main)" }}>
               {stats.individuales}
             </h3>
-            <span style={{ fontSize: "0.72rem", color: "var(--text-muted)" }}>Por sesión única</span>
           </div>
         </div>
       </div>
@@ -804,117 +793,102 @@ export default function PlanesYCobros() {
         <div className="auth-card" style={{ padding: "1.25rem", width: "100%" }}>
           <div className="planes-table-wrapper">
             <table className="tabla-planes-costos">
-            <thead>
-              <tr>
-                <th style={{ padding: "14px 16px" }}>Plan / Servicio</th>
-                <th style={{ padding: "14px 14px" }}>Tipo</th>
-                <th style={{ padding: "14px 14px" }}>Área</th>
-                <th style={{ padding: "14px 14px" }}>Sesiones</th>
-                <th style={{ padding: "14px 14px" }}>Costo</th>
-                <th style={{ padding: "14px 14px", textAlign: "center" }}>Estado</th>
-                <th style={{ padding: "14px 16px", textAlign: "right" }}>Acciones</th>
-              </tr>
-            </thead>
-            <tbody>
-              {planesFiltrados.map((plan) => {
-                const tipoInfo = getTipoLabel(plan.tipo);
-                const areaInfo = getAreaBadge(plan.area);
-                const esActivo = plan.activo !== false;
+              <thead>
+                <tr>
+                  <th style={{ padding: "14px 16px" }}>Plan / Servicio</th>
+                  <th style={{ padding: "14px 14px" }}>Tipo</th>
+                  <th style={{ padding: "14px 14px" }}>Sesiones</th>
+                  <th style={{ padding: "14px 14px" }}>Costo</th>
+                  <th style={{ padding: "14px 14px", textAlign: "center" }}>Estado</th>
+                  <th style={{ padding: "14px 16px", textAlign: "right" }}>Acciones</th>
+                </tr>
+              </thead>
+              <tbody>
+                {planesFiltrados.map((plan) => {
+                  const tipoInfo = getTipoLabel(plan.tipo);
+                  const areaInfo = getAreaBadge(plan.area);
+                  const esActivo = plan.activo !== false;
 
-                return (
-                  <tr key={plan._id} style={{ opacity: esActivo ? 1 : 0.65 }}>
-                    <td style={{ padding: "14px 16px" }}>
-                      <strong style={{ color: "var(--text-main)", fontSize: "0.92rem" }}>{plan.nombre}</strong>
-                      {plan.descripcion && (
-                        <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "3px", lineHeight: 1.35 }}>
-                          {plan.descripcion}
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: "12px 14px" }}>
-                      <span
-                        style={{
-                          background: tipoInfo.bg,
-                          color: tipoInfo.color,
-                          padding: "4px 10px",
-                          borderRadius: "999px",
-                          fontSize: "0.74rem",
-                          fontWeight: 700
-                        }}
-                      >
-                        {tipoInfo.label}
-                      </span>
-                    </td>
-                    <td style={{ padding: "12px 14px" }}>
-                      <span
-                        style={{
-                          background: areaInfo.bg,
-                          color: areaInfo.color,
-                          padding: "4px 10px",
-                          borderRadius: "999px",
-                          fontSize: "0.74rem",
-                          fontWeight: 600,
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: "5px"
-                        }}
-                      >
-                        {areaInfo.icon} {areaInfo.label}
-                      </span>
-                    </td>
-                    <td style={{ padding: "14px 14px" }}>
-                      <strong>{plan.sesiones}</strong> {plan.sesiones === 1 ? "sesión" : "sesiones"}
-                      {plan.sesiones > 1 && (
-                        <div style={{ fontSize: "0.74rem", color: "var(--text-muted)", marginTop: "2px" }}>
-                          ~{formatPrecio(plan.costo / plan.sesiones)} / ses.
-                        </div>
-                      )}
-                    </td>
-                    <td style={{ padding: "14px 14px", fontWeight: 800, color: "var(--primary)", fontSize: "1rem" }}>
-                      {formatPrecio(plan.costo)}
-                    </td>
-                    <td style={{ padding: "12px 14px", textAlign: "center" }}>
-                      <button
-                        type="button"
-                        onClick={() => handleToggleEstado(plan)}
-                        style={{
-                          background: "none",
-                          border: "none",
-                          cursor: "pointer",
-                          color: esActivo ? "var(--success, #10b981)" : "#94a3b8",
-                          fontSize: "1.55rem",
-                          lineHeight: 1
-                        }}
-                        title={esActivo ? "Desactivar plan" : "Activar plan"}
-                      >
-                        {esActivo ? <FaToggleOn /> : <FaToggleOff />}
-                      </button>
-                    </td>
-                    <td style={{ padding: "12px 16px", textAlign: "right" }}>
-                      <div style={{ display: "inline-flex", gap: "6px" }}>
+                  return (
+                    <tr key={plan._id} style={{ opacity: esActivo ? 1 : 0.65 }}>
+                      <td style={{ padding: "14px 16px" }}>
+                        <strong style={{ color: "var(--text-main)", fontSize: "0.92rem" }}>{plan.nombre}</strong>
+                        {plan.descripcion && (
+                          <div style={{ fontSize: "0.78rem", color: "var(--text-muted)", marginTop: "3px", lineHeight: 1.35 }}>
+                            {plan.descripcion}
+                          </div>
+                        )}
+                      </td>
+                      <td style={{ padding: "12px 14px" }}>
+                        <span
+                          style={{
+                            background: tipoInfo.bg,
+                            color: tipoInfo.color,
+                            padding: "4px 10px",
+                            borderRadius: "999px",
+                            fontSize: "0.74rem",
+                            fontWeight: 700
+                          }}
+                        >
+                          {tipoInfo.label}
+                        </span>
+                      </td>
+                      <td style={{ padding: "14px 14px" }}>
+                        {plan.tipo === "sesion" ? (
+                          <span style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>
+                            N/A
+                          </span>
+                        ) : (
+                          <>
+                            <strong>{plan.sesiones}</strong> sesiones
+                          </>
+                        )}
+                      </td>
+                      <td style={{ padding: "14px 14px", fontWeight: 800, color: "var(--primary)", fontSize: "1rem" }}>
+                        {formatPrecio(plan.costo)}
+                      </td>
+                      <td style={{ padding: "12px 14px", textAlign: "center" }}>
                         <button
                           type="button"
-                          className="btn-action-round"
-                          onClick={() => abrirModalEditar(plan)}
-                          title="Editar"
+                          onClick={() => handleToggleEstado(plan)}
+                          style={{
+                            background: "none",
+                            border: "none",
+                            cursor: "pointer",
+                            color: esActivo ? "var(--success, #10b981)" : "#94a3b8",
+                            fontSize: "1.55rem",
+                            lineHeight: 1
+                          }}
+                          title={esActivo ? "Desactivar plan" : "Activar plan"}
                         >
-                          <FaEdit size={13} />
+                          {esActivo ? <FaToggleOn /> : <FaToggleOff />}
                         </button>
-                        <button
-                          type="button"
-                          className="btn-action-round danger"
-                          onClick={() => handleEliminarPlan(plan)}
-                          title="Eliminar"
-                        >
-                          <FaTrash size={12} />
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+                      </td>
+                      <td style={{ padding: "12px 16px", textAlign: "right" }}>
+                        <div style={{ display: "inline-flex", gap: "6px" }}>
+                          <button
+                            type="button"
+                            className="btn-action-round"
+                            onClick={() => abrirModalEditar(plan)}
+                            title="Editar"
+                          >
+                            <FaEdit size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-action-round danger"
+                            onClick={() => handleEliminarPlan(plan)}
+                            title="Eliminar"
+                          >
+                            <FaTrash size={12} />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -980,9 +954,48 @@ export default function PlanesYCobros() {
                   />
                 </div>
 
-                {/* Fila: Tipo de Servicio y Sesiones Incluidas */}
-                <div className="planes-modal-grid-2col">
-                  <div>
+                {/* Fila: Tipo de Servicio (y Sesiones Incluidas solo si es paquete) */}
+                {tipo === "paquete" ? (
+                  <div className="planes-modal-grid-2col">
+                    <div>
+                      <label className="form-label" style={{ display: "block", marginBottom: "0.45rem" }}>
+                        Tipo de Servicio <span style={{ color: "var(--danger, #ef4444)" }}>*</span>
+                      </label>
+                      <select
+                        className="input"
+                        value={tipo}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setTipo(val);
+                          if (val === "sesion") setSesiones(1);
+                          else if (val === "paquete" && sesiones === 1) setSesiones(5);
+                        }}
+                        required
+                        style={{ cursor: "pointer" }}
+                      >
+                        <option value="">Seleccione...</option>
+                        <option value="sesion">Monto por Consulta</option>
+                        <option value="paquete">Paquete de Sesiones</option>
+                      </select>
+                    </div>
+
+                    <div>
+                      <label className="form-label" style={{ display: "block", marginBottom: "0.45rem" }}>
+                        Sesiones Incluidas <span style={{ color: "var(--danger, #ef4444)" }}>*</span>
+                      </label>
+                      <input
+                        type="number"
+                        min="2"
+                        className="input"
+                        value={sesiones}
+                        onChange={(e) => setSesiones(Math.max(2, parseInt(e.target.value, 10) || 2))}
+                        required
+                        placeholder="Ej. 5, 10..."
+                      />
+                    </div>
+                  </div>
+                ) : (
+                  <div style={{ marginBottom: "1.1rem" }}>
                     <label className="form-label" style={{ display: "block", marginBottom: "0.45rem" }}>
                       Tipo de Servicio <span style={{ color: "var(--danger, #ef4444)" }}>*</span>
                     </label>
@@ -993,33 +1006,17 @@ export default function PlanesYCobros() {
                         const val = e.target.value;
                         setTipo(val);
                         if (val === "sesion") setSesiones(1);
-                        else if (val === "paquete" && sesiones === 1) setSesiones(5);
+                        else if (val === "paquete") setSesiones(5);
                       }}
                       required
                       style={{ cursor: "pointer" }}
                     >
                       <option value="">Seleccione...</option>
-                      <option value="sesion">Sesión Individual</option>
+                      <option value="sesion">Monto por Consulta</option>
                       <option value="paquete">Paquete de Sesiones</option>
                     </select>
                   </div>
-
-                  <div>
-                    <label className="form-label" style={{ display: "block", marginBottom: "0.45rem" }}>
-                      Sesiones Incluidas <span style={{ color: "var(--danger, #ef4444)" }}>*</span>
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      className="input"
-                      value={tipo === "sesion" ? 1 : sesiones}
-                      onChange={(e) => setSesiones(Math.max(1, parseInt(e.target.value, 10) || 1))}
-                      disabled={tipo === "sesion"}
-                      required
-                      style={tipo === "sesion" ? { background: "rgba(148, 163, 184, 0.12)", cursor: "not-allowed" } : {}}
-                    />
-                  </div>
-                </div>
+                )}
 
                 {/* Fila: Costo */}
                 <div style={{ marginBottom: "1.1rem" }}>

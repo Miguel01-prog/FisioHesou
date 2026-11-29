@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import api from "../../api.js";
 import { showSuccess, showError } from "../../utils/alerts.js";
@@ -11,9 +11,30 @@ export default function ModalAgregarPaciente({ onClose, onPatientAdded }) {
     edad: "",
     telefono: "",
     email: "",
-    area: "fisioterapeuta"
+    area: "fisioterapeuta",
+    planId: "",
+    estadoPago: "pendiente",
+    metodoPago: "efectivo"
   });
+  const [planes, setPlanes] = useState([]);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const fetchPlanes = async () => {
+      try {
+        const { data } = await api.get("/costos-planes");
+        const list = Array.isArray(data) ? data : (data.planes || []);
+        const activos = list.filter(p => p.activo !== false);
+        setPlanes(activos);
+        if (activos.length > 0) {
+          setFormData(prev => ({ ...prev, planId: activos[0]._id }));
+        }
+      } catch (err) {
+        console.error("Error al cargar planes:", err);
+      }
+    };
+    fetchPlanes();
+  }, []);
 
   const handleInputChange = (e) => {
     const { name, value } = e.target;
@@ -37,6 +58,11 @@ export default function ModalAgregarPaciente({ onClose, onPatientAdded }) {
     // Validaciones
     if (!formData.nombres.trim() || !formData.apellidoPaterno.trim() || !formData.edad || !formData.telefono.trim() || !formData.area) {
       showError("Campos obligatorios", "Por favor complete todos los campos requeridos.");
+      return;
+    }
+
+    if (!formData.planId) {
+      showError("Plan requerido", "Por favor seleccione un plan o costo para asignar al paciente.");
       return;
     }
 
@@ -182,6 +208,61 @@ export default function ModalAgregarPaciente({ onClose, onPatientAdded }) {
                 <option value="nutriologo">Nutriólogo</option>
                 <option value="psicologo">Psicólogo</option>
               </select>
+            </div>
+
+            <div style={{ background: "#f8fafc", padding: "1rem", borderRadius: "8px", border: "1px solid #e2e8f0" }}>
+              <label className="form-label" style={{ fontWeight: "700", color: "#1e293b", marginBottom: "0.5rem", display: "block" }}>
+                Asignación de Plan o Costo *
+              </label>
+
+              <div style={{ marginBottom: "0.75rem" }}>
+                <select
+                  name="planId"
+                  value={formData.planId}
+                  onChange={handleInputChange}
+                  className="form-input"
+                  required
+                  style={{ width: "100%", fontWeight: "500" }}
+                >
+                  <option value="">-- Seleccionar Plan o Servicio --</option>
+                  {planes.map(p => (
+                    <option key={p._id} value={p._id}>
+                      {p.nombre} — ${p.costo?.toLocaleString()} MXN ({p.sesiones || 1} {p.sesiones === 1 ? "sesión" : "sesiones"})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div style={{ display: "grid", gridTemplateColumns: formData.estadoPago === "pagado" ? "1fr 1fr" : "1fr", gap: "0.75rem" }}>
+                <div>
+                  <label className="form-label" style={{ fontSize: "0.85rem", fontWeight: "600" }}>Estado de Pago Inicial</label>
+                  <select
+                    name="estadoPago"
+                    value={formData.estadoPago}
+                    onChange={handleInputChange}
+                    className="form-input"
+                  >
+                    <option value="pendiente">Pendiente de Pago (Generar cobro/alerta)</option>
+                    <option value="pagado">Pagado de Inmediato (Ingreso a Caja)</option>
+                  </select>
+                </div>
+
+                {formData.estadoPago === "pagado" && (
+                  <div>
+                    <label className="form-label" style={{ fontSize: "0.85rem", fontWeight: "600" }}>Método de Pago</label>
+                    <select
+                      name="metodoPago"
+                      value={formData.metodoPago}
+                      onChange={handleInputChange}
+                      className="form-input"
+                    >
+                      <option value="efectivo">Efectivo</option>
+                      <option value="tarjeta">Tarjeta</option>
+                      <option value="transferencia">Transferencia</option>
+                    </select>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
 

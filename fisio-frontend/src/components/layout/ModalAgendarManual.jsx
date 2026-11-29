@@ -41,6 +41,8 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
   const [area, setArea] = useState(esEspecialista ? defaultArea : "fisioterapia");
 
   const [selectedHour, setSelectedHour] = useState(null);
+  const [fechaActual, setFechaActual] = useState(selectedDateInitial || new Date().toISOString().split("T")[0]);
+  const [citasLista, setCitasLista] = useState([]);
   const [availableHours, setAvailableHours] = useState([]);
   const [loading, setLoading] = useState(false);
 
@@ -50,7 +52,8 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
 
   const allHours = [
     "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"
+    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00",
+    "20:00", "21:00", "22:00"
   ];
 
   const formatDateDDMMYYYY = (isoDate) => {
@@ -99,15 +102,16 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
   }, [area]);
 
   useEffect(() => {
-    if (selectedDateInitial) {
-      calculateAvailableHours(selectedDateInitial);
+    if (fechaActual) {
+      calculateAvailableHours(fechaActual);
     }
-  }, [selectedDateInitial, blockedHoursAdmin, blockedHoursCitas]);
+  }, [fechaActual, blockedHoursAdmin, blockedHoursCitas, citasLista]);
 
   const calculateAvailableHours = (iso) => {
     const bloqueadasAdmin = blockedHoursAdmin[iso] || [];
     const bloqueadasPacientes = blockedHoursCitas[iso] || [];
-    const bloqueadas = [...new Set([...bloqueadasAdmin, ...bloqueadasPacientes])];
+    const enLista = citasLista.filter((c) => c.fechaCitaStr === iso).map((c) => c.horaCita);
+    const bloqueadas = [...new Set([...bloqueadasAdmin, ...bloqueadasPacientes, ...enLista])];
 
     const disponibles = allHours.filter((h) => {
       if (bloqueadas.includes(h)) return false;
@@ -116,6 +120,22 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
     });
 
     setAvailableHours(disponibles);
+  };
+
+  const handleAgregarCitaALista = () => {
+    if (!fechaActual || !selectedHour) {
+      return showError("Hora requerida", "Selecciona una hora para esta fecha antes de agregarla a la lista.");
+    }
+    const yaExiste = citasLista.some((c) => c.fechaCitaStr === fechaActual && c.horaCita === selectedHour);
+    if (yaExiste) {
+      return showError("Cita ya en lista", "Ya agregaste esta fecha y hora a la lista.");
+    }
+    setCitasLista((prev) => [...prev, { fechaCitaStr: fechaActual, horaCita: selectedHour }]);
+    setSelectedHour(null);
+  };
+
+  const handleRemoverCitaDeLista = (index) => {
+    setCitasLista((prev) => prev.filter((_, i) => i !== index));
   };
 
   // Filtrado de pacientes registrados
@@ -129,8 +149,13 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
   });
 
   const handleGuardarCita = async () => {
-    if (!selectedDateInitial || !selectedHour) {
-      return showError("Hora requerida", "Selecciona una hora antes de confirmar.");
+    const todasLasCitas = [...citasLista];
+    if (selectedHour && !todasLasCitas.some((c) => c.fechaCitaStr === fechaActual && c.horaCita === selectedHour)) {
+      todasLasCitas.push({ fechaCitaStr: fechaActual, horaCita: selectedHour });
+    }
+
+    if (todasLasCitas.length === 0) {
+      return showError("Hora requerida", "Selecciona al menos una fecha y hora antes de confirmar.");
     }
 
     // Tomar automáticamente el especialista de la sesión actual
@@ -156,8 +181,9 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
         edad: selectedPaciente.edad ? Number(selectedPaciente.edad) : undefined,
         telefono: selectedPaciente.telefono || undefined,
         email: selectedPaciente.email || undefined,
-        fechaCitaStr: selectedDateInitial,
-        horaCita: selectedHour,
+        fechaCitaStr: todasLasCitas[0].fechaCitaStr,
+        horaCita: todasLasCitas[0].horaCita,
+        citasProgramadas: todasLasCitas,
         area,
         especialistaId,
         especialistaNombre
@@ -175,8 +201,9 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
         edad: edad ? Number(edad) : undefined,
         telefono: telefono || undefined,
         email: email || undefined,
-        fechaCitaStr: selectedDateInitial,
-        horaCita: selectedHour,
+        fechaCitaStr: todasLasCitas[0].fechaCitaStr,
+        horaCita: todasLasCitas[0].horaCita,
+        citasProgramadas: todasLasCitas,
         area,
         especialistaId,
         especialistaNombre
@@ -190,16 +217,16 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
       if (onSaveSuccess) onSaveSuccess();
       onClose();
 
-      if (modo === "registrado") {
-        const nom = selectedPaciente.nombres || "el paciente";
-        showSuccess("Cita agendada", `Se agendó la cita con éxito para ${nom}.`);
+      const nom = modo === "registrado" ? selectedPaciente.nombres || "el paciente" : nombres || "el paciente";
+      if (todasLasCitas.length > 1) {
+        showSuccess("Citas agendadas", `Se agendaron con éxito ${todasLasCitas.length} citas para ${nom}.`);
       } else if (data.datosIncompletos) {
         showSuccess(
           "Cita guardada (Incompleta)",
           `Se creó la cita con datos provisionales para el expediente debido a la falta de información.`
         );
       } else {
-        showSuccess("Cita manual agendada", `Se agendó la cita con éxito.`);
+        showSuccess("Cita manual agendada", `Se agendó la cita con éxito para ${nom}.`);
       }
     } catch (err) {
       console.error(err);
@@ -290,21 +317,45 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
           </button>
         </div>
 
-        {/* Día seleccionado fijo */}
-        <div style={{
-          display: "flex",
-          alignItems: "center",
-          gap: "0.5rem",
-          background: "var(--primary-glow, rgba(99, 102, 241, 0.08))",
-          padding: "0.45rem 0.75rem",
-          borderRadius: "8px",
-          color: "var(--primary)",
-          fontWeight: "600",
-          fontSize: "0.84rem",
-          marginBottom: "0.9rem"
-        }}>
-          <FiCalendar size={15} />
-          <span>Fecha de la cita: {formatDateDDMMYYYY(selectedDateInitial)}</span>
+        {/* Selector de Día / Fecha */}
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: "0.75rem",
+            background: "var(--primary-glow, rgba(99, 102, 241, 0.08))",
+            padding: "0.45rem 0.75rem",
+            borderRadius: "10px",
+            color: "var(--primary)",
+            marginBottom: "0.9rem",
+            flexWrap: "wrap"
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: "700", fontSize: "0.84rem" }}>
+            <FiCalendar size={15} />
+            <span>Fecha de la cita:</span>
+          </div>
+          <input
+            type="date"
+            className="input"
+            value={fechaActual}
+            min={new Date().toISOString().split("T")[0]}
+            onChange={(e) => {
+              setFechaActual(e.target.value);
+              setSelectedHour(null);
+            }}
+            style={{
+              height: "32px",
+              padding: "0 8px",
+              fontSize: "0.82rem",
+              borderRadius: "6px",
+              width: "auto",
+              border: "1px solid rgba(99, 102, 241, 0.3)",
+              background: "#ffffff",
+              fontWeight: "600"
+            }}
+          />
         </div>
 
         <div className="form" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
@@ -601,15 +652,30 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
             </>
           )}
 
-          {/* Selector de Área visible solo para administradores */}
+          {/* Selector de Área visible para administradores y recepción */}
           {!esEspecialista && (
-            <div className="form-row" style={{ display: "flex", flexDirection: "column" }}>
-              <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Área de Especialidad</label>
+            <div className="form-row" style={{ display: "flex", flexDirection: "column", gap: "0.4rem", margin: "0.85rem 0" }}>
+              <label className="form-label" style={{ fontSize: "0.82rem", fontWeight: "600", color: "var(--text-main)", margin: 0 }}>
+                Área de Especialidad
+              </label>
               <select
                 className="input"
                 value={area}
                 onChange={(e) => setArea(e.target.value)}
-                style={{ width: "100%", height: "38px", fontSize: "0.85rem" }}
+                style={{
+                  width: "100%",
+                  height: "46px",
+                  padding: "0.6rem 1rem",
+                  fontSize: "0.92rem",
+                  fontWeight: "600",
+                  borderRadius: "10px",
+                  border: "1.5px solid rgba(99, 102, 241, 0.25)",
+                  background: "#ffffff",
+                  color: "var(--text-main)",
+                  cursor: "pointer",
+                  boxShadow: "0 1px 3px rgba(0, 0, 0, 0.05)",
+                  outline: "none"
+                }}
               >
                 <option value="fisioterapeuta">Fisioterapia</option>
                 <option value="nutriologa">Nutrición</option>
@@ -620,13 +686,14 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
           {/* Horas del día */}
           <div className="form-row" style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
             <label className="form-label" style={{ display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem" }}>
-              <FiClock size={12} /> Seleccionar Hora
+              <FiClock size={12} /> Horas Disponibles para {formatDateDDMMYYYY(fechaActual)}:
             </label>
             {availableHours.length > 0 ? (
               <div className="hours-grid-modern">
-                {allHours.filter((h) => !isHourPassed(h, selectedDateInitial)).map((hour) => {
-                  const isBlockedAdmin = blockedHoursAdmin[selectedDateInitial]?.includes(hour);
-                  const isBlockedPaciente = blockedHoursCitas[selectedDateInitial]?.includes(hour);
+                {allHours.filter((h) => !isHourPassed(h, fechaActual)).map((hour) => {
+                  const isBlockedAdmin = blockedHoursAdmin[fechaActual]?.includes(hour);
+                  const isBlockedPaciente = blockedHoursCitas[fechaActual]?.includes(hour);
+                  const isEnLista = citasLista.some((c) => c.fechaCitaStr === fechaActual && c.horaCita === hour);
                   const isAvailable = availableHours.includes(hour);
                   const isSelected = selectedHour === hour;
 
@@ -639,10 +706,11 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
                         ${isBlockedPaciente ? "blocked-paciente-hour" : ""} 
                         ${isAvailable ? "" : "disabled"}
                         ${isSelected ? "selected-hour" : ""}`}
-                      disabled={!isAvailable}
-                      onClick={() => isAvailable && setSelectedHour(hour)}
+                      disabled={!isAvailable || isEnLista}
+                      title={isEnLista ? "Ya agregada a la lista" : ""}
+                      onClick={() => isAvailable && !isEnLista && setSelectedHour(hour)}
                     >
-                      {hour}
+                      {hour} {isEnLista ? "✓" : ""}
                     </button>
                   );
                 })}
@@ -652,7 +720,120 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
                 No hay horarios disponibles para esta fecha.
               </p>
             )}
+
+            {/* Botón para añadir este día y hora a la lista de citas múltiples */}
+            {selectedHour && (
+              <button
+                type="button"
+                onClick={handleAgregarCitaALista}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "6px",
+                  marginTop: "6px",
+                  padding: "7px 12px",
+                  background: "rgba(99, 102, 241, 0.08)",
+                  color: "var(--primary, #6366f1)",
+                  border: "1.5px dashed var(--primary, #6366f1)",
+                  borderRadius: "8px",
+                  fontSize: "0.8rem",
+                  fontWeight: "700",
+                  cursor: "pointer",
+                  width: "100%",
+                  transition: "all 0.2s ease"
+                }}
+              >
+                <FiPlusCircle size={14} /> + Programar otro día / sesión para este paciente
+              </button>
+            )}
           </div>
+
+          {/* Lista de Citas Programadas (Múltiples Días) */}
+          {citasLista.length > 0 && (
+            <div
+              style={{
+                background: "rgba(99, 102, 241, 0.05)",
+                border: "1px solid rgba(99, 102, 241, 0.22)",
+                borderRadius: "10px",
+                padding: "8px 12px",
+                marginTop: "0.2rem"
+              }}
+            >
+              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+                <span style={{ fontSize: "0.78rem", fontWeight: "800", color: "var(--primary, #6366f1)" }}>
+                  📅 Citas a confirmar ({citasLista.length + (selectedHour ? 1 : 0)}):
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCitasLista([])}
+                  style={{ background: "none", border: "none", color: "#ef4444", fontSize: "0.72rem", fontWeight: "600", cursor: "pointer", padding: 0 }}
+                >
+                  Limpiar lista
+                </button>
+              </div>
+
+              <div style={{ display: "flex", flexDirection: "column", gap: "5px", maxHeight: "120px", overflowY: "auto" }}>
+                {citasLista.map((c, idx) => (
+                  <div
+                    key={idx}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      background: "#ffffff",
+                      padding: "5px 8px",
+                      borderRadius: "6px",
+                      border: "1px solid rgba(226, 232, 240, 0.9)",
+                      fontSize: "0.78rem"
+                    }}
+                  >
+                    <div>
+                      <span style={{ fontWeight: "700", color: "var(--primary)" }}>Sesión #{idx + 1}:</span>{" "}
+                      <span>{formatDateDDMMYYYY(c.fechaCitaStr)}</span> — <strong>{c.horaCita} hrs</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => handleRemoverCitaDeLista(idx)}
+                      title="Quitar esta sesión"
+                      style={{ background: "none", border: "none", color: "#ef4444", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                    >
+                      <FiX size={13} />
+                    </button>
+                  </div>
+                ))}
+
+                {selectedHour && (
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      background: "rgba(16, 185, 129, 0.08)",
+                      padding: "5px 8px",
+                      borderRadius: "6px",
+                      border: "1px dashed #10b981",
+                      fontSize: "0.78rem",
+                      color: "#059669"
+                    }}
+                  >
+                    <div>
+                      <span style={{ fontWeight: "700" }}>Sesión #{citasLista.length + 1} (Actual):</span>{" "}
+                      <span>{formatDateDDMMYYYY(fechaActual)}</span> — <strong>{selectedHour} hrs</strong>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedHour(null)}
+                      title="Deseleccionar hora actual"
+                      style={{ background: "none", border: "none", color: "#059669", cursor: "pointer", padding: "2px", display: "flex", alignItems: "center" }}
+                    >
+                      <FiX size={13} />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           {/* Advertencias según el modo */}
           {modo === "nuevo" && (!nombres.trim() || !apellidoPaterno.trim() || !telefono.trim()) && (
@@ -660,7 +841,6 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
               <FaExclamationTriangle size={11} /> Faltan datos relevantes. Se generarán datos provisionales.
             </p>
           )}
-
 
         </div>
 
@@ -682,7 +862,7 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
             style={{ margin: 0, flex: 2, height: "38px", fontSize: "0.85rem" }}
             disabled={
               loading ||
-              !selectedHour ||
+              (citasLista.length === 0 && !selectedHour) ||
               (modo === "registrado" && !selectedPaciente)
             }
           >
@@ -690,9 +870,11 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
               ? "Confirmando..."
               : modo === "registrado" && !selectedPaciente
                 ? "Selecciona un paciente"
-                : !selectedHour
+                : citasLista.length + (selectedHour ? 1 : 0) === 0
                   ? "Selecciona una hora"
-                  : "Confirmar Cita"}
+                  : citasLista.length + (selectedHour ? 1 : 0) > 1
+                    ? `Confirmar ${citasLista.length + (selectedHour ? 1 : 0)} Citas`
+                    : "Confirmar Cita"}
           </button>
         </div>
 

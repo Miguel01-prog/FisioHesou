@@ -130,6 +130,11 @@
   animation: pulseBadge 2s infinite;
 }
 
+.bell-badge-count.badge-urgent {
+  background-color: #dc2626;
+  box-shadow: 0 0 10px rgba(220, 38, 38, 0.85);
+}
+
 @keyframes pulseBadge {
   0% { transform: scale(1); }
   50% { transform: scale(1.15); }
@@ -281,6 +286,50 @@
   margin-top: 1px;
 }
 
+.notif-type-payment_movement {
+  border-left: 3px solid #10b981 !important;
+  background: rgba(16, 185, 129, 0.04);
+}
+
+.notif-type-payment_movement .bell-item-icon-wrapper {
+  background: rgba(16, 185, 129, 0.15);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.notif-type-cancelled_appointment {
+  border-left: 3px solid #ef4444 !important;
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.notif-type-cancelled_appointment .bell-item-icon-wrapper {
+  background: rgba(239, 68, 68, 0.15);
+  color: #dc2626;
+  border: 1px solid rgba(239, 68, 68, 0.3);
+}
+
+.notif-type-new_appointment {
+  border-left: 3px solid #6366f1 !important;
+  background: rgba(99, 102, 241, 0.04);
+}
+
+.notif-type-new_appointment .bell-item-icon-wrapper {
+  background: rgba(99, 102, 241, 0.12);
+  color: #4f46e5;
+  border: 1px solid rgba(99, 102, 241, 0.25);
+}
+
+.notif-type-pending_payment {
+  border-left: 3px solid #dc2626 !important;
+  background: rgba(239, 68, 68, 0.04);
+}
+
+.notif-type-pending_payment .bell-item-icon-wrapper {
+  background: rgba(220, 38, 38, 0.15);
+  color: #dc2626;
+  border: 1px solid rgba(220, 38, 38, 0.3);
+}
+
 .notif-type-upcoming_appointment .bell-item-icon-wrapper {
   background: rgba(239, 68, 68, 0.12);
   color: #ef4444;
@@ -325,6 +374,10 @@
   border-radius: 5px;
 }
 
+.tag-cancelled   { background: rgba(239, 68, 68, 0.15); color: #dc2626; border: 1px solid rgba(239, 68, 68, 0.3); font-weight: 800; }
+.tag-new-appointment { background: rgba(99, 102, 241, 0.12); color: #4338ca; border: 1px solid rgba(99, 102, 241, 0.25); font-weight: 700; }
+.tag-payment     { background: rgba(16, 185, 129, 0.15); color: #047857; border: 1px solid rgba(16, 185, 129, 0.3); font-weight: 800; }
+.tag-urgent-payment { background: rgba(220, 38, 38, 0.15); color: #b91c1c; border: 1px solid rgba(220, 38, 38, 0.3); font-weight: 800; }
 .tag-appointment { background: rgba(239, 68, 68, 0.12); color: #dc2626; }
 .tag-soap        { background: rgba(245, 158, 11, 0.12); color: #d97706; }
 .tag-patient     { background: rgba(99, 102, 241, 0.12); color: #4f46e5; }

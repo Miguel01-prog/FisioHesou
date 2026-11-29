@@ -1,4 +1,6 @@
 import PlanCosto from "../models/plaes-costos.models.js";
+import SuscripcionPaciente from "../models/suscripcion-paciente.model.js";
+import Notification from "../models/notification.model.js";
 
 // Obtener todos los planes y costos de la clínica
 export const obtenerPlanesCostos = async (req, res) => {
@@ -116,6 +118,9 @@ export const actualizarPlanCosto = async (req, res) => {
       return res.status(404).json({ ok: false, message: "Plan o costo no encontrado" });
     }
 
+    const nombreAnterior = plan.nombre;
+    const costoAnterior = plan.costo;
+
     if (nombre !== undefined) plan.nombre = nombre.trim();
     if (descripcion !== undefined) plan.descripcion = descripcion.trim();
     if (costo !== undefined) plan.costo = Math.max(0, Number(costo));
@@ -125,6 +130,76 @@ export const actualizarPlanCosto = async (req, res) => {
     if (activo !== undefined) plan.activo = Boolean(activo);
 
     const actualizado = await plan.save();
+
+    const nuevoNombre = plan.nombre;
+    const nuevoCosto = plan.costo;
+    const nuevasSesiones = plan.sesiones;
+
+    // Sincronizar automáticamente en las suscripciones y cobros de los pacientes asociados
+    const filtroSuscripciones = {
+      clientId,
+      $or: [{ planId: plan._id }, { planNombre: nombreAnterior }, { planNombre: nuevoNombre }]
+    };
+
+    const suscripcionesAfectadas = await SuscripcionPaciente.find(filtroSuscripciones);
+
+    for (const sub of suscripcionesAfectadas) {
+      let modificado = false;
+
+      // 1. Sincronizar ID, nombre y tipo si cambiaron
+      if (String(sub.planId) !== String(plan._id)) {
+        sub.planId = plan._id;
+        modificado = true;
+      }
+      if (sub.planNombre !== nuevoNombre) {
+        sub.planNombre = nuevoNombre;
+        modificado = true;
+      }
+      if (tipo && sub.tipoServicio !== tipo) {
+        sub.tipoServicio = tipo;
+        modificado = true;
+      }
+
+      // 2. Sincronizar costo automáticamente si cambió
+      if (costo !== undefined && sub.costoTotal !== nuevoCosto) {
+        const costoViejo = sub.costoTotal;
+        sub.costoTotal = nuevoCosto;
+
+        if (sub.estadoPago === "pagado") {
+          // Si ya estaba pagado al costo anterior, ajustar el monto pagado al nuevo costo
+          if (sub.montoPagado === costoViejo || sub.saldoPendiente === 0) {
+            sub.montoPagado = nuevoCosto;
+            sub.saldoPendiente = 0;
+          } else {
+            sub.saldoPendiente = Math.max(0, nuevoCosto - (sub.montoPagado || 0));
+            if (sub.saldoPendiente > 0) sub.estadoPago = "parcial";
+          }
+        } else if (sub.estadoPago === "pendiente") {
+          sub.montoPagado = 0;
+          sub.saldoPendiente = nuevoCosto;
+        } else if (sub.estadoPago === "parcial") {
+          sub.saldoPendiente = Math.max(0, nuevoCosto - (sub.montoPagado || 0));
+          if (sub.saldoPendiente <= 0) {
+            sub.estadoPago = "pagado";
+            sub.saldoPendiente = 0;
+          }
+        }
+        modificado = true;
+      }
+
+      // 3. Sincronizar sesiones en paquetes si cambiaron las sesiones configuradas
+      if (sesiones !== undefined && plan.tipo === "paquete" && sub.tipoServicio === "paquete") {
+        if (sub.sesionesTotales !== nuevasSesiones) {
+          sub.sesionesTotales = nuevasSesiones;
+          sub.sesionesRestantes = Math.max(0, nuevasSesiones - (sub.sesionesUsadas || 0));
+          modificado = true;
+        }
+      }
+
+      if (modificado) {
+        await sub.save();
+      }
+    }
 
     res.status(200).json({
       ok: true,
@@ -181,9 +256,30 @@ export const eliminarPlanCosto = async (req, res) => {
       return res.status(404).json({ ok: false, message: "Plan o costo no encontrado" });
     }
 
+    // Verificar si había pacientes asignados a este plan
+    const pacientesAfectados = await SuscripcionPaciente.find({
+      clientId,
+      $or: [{ planId: plan._id }, { planNombre: plan.nombre }]
+    });
+
+    if (pacientesAfectados.length > 0) {
+      try {
+        await Notification.create({
+          title: "Reasignación de Plan Requerida",
+          description: `El servicio "${plan.nombre}" fue eliminado. Hay ${pacientesAfectados.length} paciente(s) que requieren ser reasignados a un nuevo plan en Finanzas.`,
+          area: plan.area || req.user.role || "fisioterapeuta",
+          type: "warning",
+          clientId
+        });
+      } catch (notifErr) {
+        console.error("Error al crear notificación de reasignación:", notifErr);
+      }
+    }
+
     res.status(200).json({
       ok: true,
-      message: "Plan o costo eliminado correctamente"
+      message: "Plan o costo eliminado correctamente",
+      pacientesAfectados: pacientesAfectados.length
     });
   } catch (error) {
     console.error("Error al eliminar plan o costo:", error);

@@ -71,9 +71,21 @@ export default function AgendaCitas() {
   const [citaParaReagendar, setCitaParaReagendar] = useState(null);
   const [esCancelacionPorReagendar, setEsCancelacionPorReagendar] = useState(false);
 
+  // Verifica si una cita ya ocurrió en el pasado (fecha anterior o misma fecha con hora ya concluida)
+  const esCitaPasada = (cita) => {
+    if (!cita) return false;
+    const fecha = cita.fechaCitaStr || (cita.fechaCita ? String(cita.fechaCita).split("T")[0] : "");
+    const hora = cita.horaCita || cita.hour || "23:59";
+    return isHourPassed(hora, fecha);
+  };
+
   // Iniciar flujo de reagendar aplicando la política de cancelación (< 24 hrs)
   const handleIniciarReagendar = (cita) => {
     if (!cita) return;
+    if (esCitaPasada(cita)) {
+      showError("Cita Concluida", "Esta cita ya concluyó y no se puede modificar ni reagendar.");
+      return;
+    }
     const fecha = cita.fechaCitaStr || cita.fechaCita;
     const hora = cita.horaCita || cita.hour;
     const hoursRemaining = getHoursUntilAppointment(fecha, hora);
@@ -89,6 +101,15 @@ export default function AgendaCitas() {
 
     setEsCancelacionPorReagendar(false);
     setCitaParaReagendar(cita);
+  };
+
+  const handleIniciarCancelar = (cita) => {
+    if (!cita) return;
+    if (esCitaPasada(cita)) {
+      showError("Cita Concluida", "Esta cita ya concluyó y no se puede cancelar.");
+      return;
+    }
+    setCitaParaCancelar(cita);
   };
 
   const storedUser = (() => {
@@ -108,7 +129,8 @@ export default function AgendaCitas() {
   const fetchCitas = async () => {
     try {
       setLoadingCitas(true);
-      const endpoint = rolUsuario ? `/citas?area=${rolUsuario}` : "/citas";
+      const isRecepcion = user?.role === "recepcionista" || user?.rol === "recepcionista";
+      const endpoint = (rolUsuario && !isRecepcion) ? `/citas?area=${rolUsuario}` : "/citas";
       const { data } = await api.get(endpoint);
       setCitas(data || []);
 
@@ -442,7 +464,8 @@ export default function AgendaCitas() {
 
   const HORAS_GCAL = [
     "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"
+    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00",
+    "20:00", "21:00", "22:00"
   ];
 
   const getCitasEnSlot = (fechaIso, horaBase) => {
@@ -488,8 +511,8 @@ export default function AgendaCitas() {
     const horasBloqueadas = blockedHoursAdmin[dateIso] || [];
     const esDiaEnAdmin = blockedDatesAdmin.includes(dateIso);
 
-    // 2. Si el día está registrado en blockedDatesAdmin y no tiene horas específicas (o tiene >= 12 horas), el día entero está bloqueado
-    if (esDiaEnAdmin && (horasBloqueadas.length === 0 || horasBloqueadas.length >= 12)) {
+    // 2. Si el día está registrado en blockedDatesAdmin y no tiene horas específicas (o tiene >= HORAS_GCAL.length horas), el día entero está bloqueado
+    if (esDiaEnAdmin && (horasBloqueadas.length === 0 || horasBloqueadas.length >= HORAS_GCAL.length)) {
       return true;
     }
 
@@ -505,9 +528,9 @@ export default function AgendaCitas() {
     const now = new Date();
     const h = now.getHours();
     const m = now.getMinutes();
-    if (h < 8 || h >= 20) return null;
+    if (h < 8 || h >= 23) return null;
     const minutesSince8 = (h - 8) * 60 + m;
-    const totalMinutes = 12 * 60; // 8:00 a 20:00 = 720 min
+    const totalMinutes = HORAS_GCAL.length * 60; // 8:00 a 23:00
     return (minutesSince8 / totalMinutes) * 100;
   };
 
@@ -625,8 +648,9 @@ export default function AgendaCitas() {
         }
         /* ==================== PESTAÑAS PRINCIPALES (TABS) ==================== */
         .agenda-main-tabs-bar {
-          display: flex;
-          align-items: center;
+          width: 100%;
+          display: grid;
+          grid-template-columns: 1fr 1fr;
           gap: 0.5rem;
           background: var(--card-bg, #ffffff);
           padding: 0.4rem 0.5rem;
@@ -636,16 +660,18 @@ export default function AgendaCitas() {
           margin-bottom: 1.15rem;
         }
         .agenda-main-tab-btn {
-          display: inline-flex;
+          width: 100%;
+          display: flex;
           align-items: center;
+          justify-content: center;
           gap: 0.55rem;
-          padding: 0.65rem 1.25rem;
+          padding: 0.75rem 1.25rem;
           border-radius: 9px;
           border: none;
           background: transparent;
           color: var(--text-muted, #64748b);
-          font-size: 0.88rem;
-          font-weight: 600;
+          font-size: 0.9rem;
+          font-weight: 700;
           cursor: pointer;
           transition: all 0.18s cubic-bezier(0.4, 0, 0.2, 1);
           white-space: nowrap;
@@ -1838,28 +1864,36 @@ export default function AgendaCitas() {
                                         >
                                           <FaFolderOpen size={11} /> Expediente
                                         </button>
-                                        <button
-                                          type="button"
-                                          className="btn-gcal-mini primary"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            handleIniciarReagendar(cita);
-                                          }}
-                                          title="Reagendar"
-                                        >
-                                          <FaRedoAlt size={11} /> Reagendar
-                                        </button>
-                                        <button
-                                          type="button"
-                                          className="btn-gcal-mini danger"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            setCitaParaCancelar(cita);
-                                          }}
-                                          title="Cancelar cita"
-                                        >
-                                          <FaTimesCircle size={11} /> Cancelar
-                                        </button>
+                                        {!esCitaPasada(cita) ? (
+                                          <>
+                                            <button
+                                              type="button"
+                                              className="btn-gcal-mini primary"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleIniciarReagendar(cita);
+                                              }}
+                                              title="Reagendar"
+                                            >
+                                              <FaRedoAlt size={11} /> Reagendar
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="btn-gcal-mini danger"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                handleIniciarCancelar(cita);
+                                              }}
+                                              title="Cancelar cita"
+                                            >
+                                              <FaTimesCircle size={11} /> Cancelar
+                                            </button>
+                                          </>
+                                        ) : (
+                                          <span style={{ fontSize: "0.72rem", color: "var(--text-muted)", fontWeight: 700, padding: "3px 6px", background: "rgba(100, 116, 139, 0.1)", borderRadius: "6px" }}>
+                                            Concluida
+                                          </span>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -1969,16 +2003,18 @@ export default function AgendaCitas() {
                                   >
                                     {citasEnHora.map((cita) => {
                                       const nombreCompleto = `${capitalizeWords(cita.nombres || "")} ${capitalizeWords(cita.apellidos || cita.apellidoPaterno || "")}`.trim();
+                                      const esPasada = esCitaPasada(cita);
 
                                       return (
                                         <div
                                           key={cita._id}
-                                          className={`gcal-event-chip ${cita.esNuevoPaciente ? "nuevo" : ""}`}
+                                          className={`gcal-event-chip ${cita.esNuevoPaciente ? "nuevo" : ""} ${esPasada ? "pasada" : ""}`}
                                           onClick={(e) => {
                                             e.stopPropagation();
                                             setCitaSeleccionadaGcal(cita);
                                           }}
-                                          title={`${cita.horaCita} • ${nombreCompleto}`}
+                                          style={esPasada ? { opacity: 0.82, filter: "grayscale(10%)" } : {}}
+                                          title={esPasada ? `${cita.horaCita} • ${nombreCompleto} (Concluida)` : `${cita.horaCita} • ${nombreCompleto}`}
                                         >
                                           <div style={{ fontWeight: 700, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                                             {cita.horaCita} • {nombreCompleto}
@@ -2280,47 +2316,55 @@ export default function AgendaCitas() {
                                       <FaFolderOpen size={11} /> Expediente
                                     </button>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => handleIniciarReagendar(cita)}
-                                      style={{
-                                        padding: "5px 8px",
-                                        borderRadius: "6px",
-                                        border: "1px solid rgba(16, 185, 129, 0.3)",
-                                        background: "rgba(16, 185, 129, 0.1)",
-                                        color: "#10b981",
-                                        fontSize: "0.76rem",
-                                        fontWeight: 600,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        gap: "4px"
-                                      }}
-                                    >
-                                      <FaRedoAlt size={11} /> Reagendar
-                                    </button>
+                                    {!esCitaPasada(cita) ? (
+                                      <>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleIniciarReagendar(cita)}
+                                          style={{
+                                            padding: "5px 8px",
+                                            borderRadius: "6px",
+                                            border: "1px solid rgba(16, 185, 129, 0.3)",
+                                            background: "rgba(16, 185, 129, 0.1)",
+                                            color: "#10b981",
+                                            fontSize: "0.76rem",
+                                            fontWeight: 600,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            gap: "4px"
+                                          }}
+                                        >
+                                          <FaRedoAlt size={11} /> Reagendar
+                                        </button>
 
-                                    <button
-                                      type="button"
-                                      onClick={() => setCitaParaCancelar(cita)}
-                                      style={{
-                                        padding: "5px 8px",
-                                        borderRadius: "6px",
-                                        border: "1px solid rgba(239, 68, 68, 0.3)",
-                                        background: "rgba(239, 68, 68, 0.1)",
-                                        color: "#ef4444",
-                                        fontSize: "0.76rem",
-                                        fontWeight: 600,
-                                        cursor: "pointer",
-                                        display: "inline-flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        gap: "4px"
-                                      }}
-                                    >
-                                      <FaTimesCircle size={11} /> Cancelar
-                                    </button>
+                                        <button
+                                          type="button"
+                                          onClick={() => handleIniciarCancelar(cita)}
+                                          style={{
+                                            padding: "5px 8px",
+                                            borderRadius: "6px",
+                                            border: "1px solid rgba(239, 68, 68, 0.3)",
+                                            background: "rgba(239, 68, 68, 0.1)",
+                                            color: "#ef4444",
+                                            fontSize: "0.76rem",
+                                            fontWeight: 600,
+                                            cursor: "pointer",
+                                            display: "inline-flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            gap: "4px"
+                                          }}
+                                        >
+                                          <FaTimesCircle size={11} /> Cancelar
+                                        </button>
+                                      </>
+                                    ) : (
+                                      <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", fontWeight: 700, padding: "3px 6px", background: "rgba(100, 116, 139, 0.1)", borderRadius: "6px" }}>
+                                        Concluida
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               );
@@ -2470,70 +2514,99 @@ export default function AgendaCitas() {
                                         )}
                                       </div>
 
-                                      <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
-                                        <button
-                                          type="button"
-                                          onClick={() => navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`)}
-                                          style={{
-                                            padding: "7px 6px",
-                                            borderRadius: "8px",
-                                            border: "1px solid rgba(99, 102, 241, 0.3)",
-                                            background: "rgba(99, 102, 241, 0.1)",
-                                            color: "var(--primary)",
-                                            fontSize: "0.78rem",
-                                            fontWeight: 700,
-                                            cursor: "pointer",
-                                            display: "inline-flex",
-                                            alignItems: "center",
-                                            justifyContent: "center",
-                                            gap: "4px"
-                                          }}
-                                        >
-                                          <FaFolderOpen size={11} /> Expediente
-                                        </button>
+                                      {!esCitaPasada(cita) ? (
+                                        <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
+                                          <button
+                                            type="button"
+                                            onClick={() => navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`)}
+                                            style={{
+                                              padding: "7px 6px",
+                                              borderRadius: "8px",
+                                              border: "1px solid rgba(99, 102, 241, 0.3)",
+                                              background: "rgba(99, 102, 241, 0.1)",
+                                              color: "var(--primary)",
+                                              fontSize: "0.78rem",
+                                              fontWeight: 700,
+                                              cursor: "pointer",
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              justifyContent: "center",
+                                              gap: "4px"
+                                            }}
+                                          >
+                                            <FaFolderOpen size={11} /> Expediente
+                                          </button>
 
-                                        <button
-                                          type="button"
-                                          onClick={() => handleIniciarReagendar(cita)}
-                                          style={{
-                                            padding: "7px 6px",
-                                            borderRadius: "8px",
-                                            border: "1px solid rgba(16, 185, 129, 0.35)",
-                                            background: "rgba(16, 185, 129, 0.1)",
-                                            color: "#10b981",
-                                            fontSize: "0.78rem",
-                                            fontWeight: 700,
-                                            cursor: "pointer",
-                                            display: "inline-flex",
-                                            alignItems: "center",
-                                            justifyContent: "center",
-                                            gap: "4px"
-                                          }}
-                                        >
-                                          <FaRedoAlt size={11} /> Reagendar
-                                        </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleIniciarReagendar(cita)}
+                                            style={{
+                                              padding: "7px 6px",
+                                              borderRadius: "8px",
+                                              border: "1px solid rgba(16, 185, 129, 0.35)",
+                                              background: "rgba(16, 185, 129, 0.1)",
+                                              color: "#10b981",
+                                              fontSize: "0.78rem",
+                                              fontWeight: 700,
+                                              cursor: "pointer",
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              justifyContent: "center",
+                                              gap: "4px"
+                                            }}
+                                          >
+                                            <FaRedoAlt size={11} /> Reagendar
+                                          </button>
 
-                                        <button
-                                          type="button"
-                                          onClick={() => setCitaParaCancelar(cita)}
-                                          style={{
-                                            padding: "7px 6px",
-                                            borderRadius: "8px",
-                                            border: "1px solid rgba(239, 68, 68, 0.35)",
-                                            background: "rgba(239, 68, 68, 0.1)",
-                                            color: "#ef4444",
-                                            fontSize: "0.78rem",
-                                            fontWeight: 700,
-                                            cursor: "pointer",
-                                            display: "inline-flex",
-                                            alignItems: "center",
-                                            justifyContent: "center",
-                                            gap: "4px"
-                                          }}
-                                        >
-                                          <FaTimesCircle size={11} /> Cancelar
-                                        </button>
-                                      </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => handleIniciarCancelar(cita)}
+                                            style={{
+                                              padding: "7px 6px",
+                                              borderRadius: "8px",
+                                              border: "1px solid rgba(239, 68, 68, 0.35)",
+                                              background: "rgba(239, 68, 68, 0.1)",
+                                              color: "#ef4444",
+                                              fontSize: "0.78rem",
+                                              fontWeight: 700,
+                                              cursor: "pointer",
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              justifyContent: "center",
+                                              gap: "4px"
+                                            }}
+                                          >
+                                            <FaTimesCircle size={11} /> Cancelar
+                                          </button>
+                                        </div>
+                                      ) : (
+                                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                                          <button
+                                            type="button"
+                                            onClick={() => navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`)}
+                                            style={{
+                                              flex: 1,
+                                              padding: "7px 6px",
+                                              borderRadius: "8px",
+                                              border: "1px solid rgba(99, 102, 241, 0.3)",
+                                              background: "rgba(99, 102, 241, 0.1)",
+                                              color: "var(--primary)",
+                                              fontSize: "0.78rem",
+                                              fontWeight: 700,
+                                              cursor: "pointer",
+                                              display: "inline-flex",
+                                              alignItems: "center",
+                                              justifyContent: "center",
+                                              gap: "4px"
+                                            }}
+                                          >
+                                            <FaFolderOpen size={11} /> Expediente
+                                          </button>
+                                          <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", fontWeight: 700, padding: "5px 10px", background: "rgba(100, 116, 139, 0.1)", borderRadius: "6px" }}>
+                                            Concluida
+                                          </span>
+                                        </div>
+                                      )}
                                     </div>
                                   )}
                                 </div>
@@ -3564,73 +3637,105 @@ export default function AgendaCitas() {
                               )}
                             </div>
 
-                            <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setShowMobileDaySheet(false);
-                                  navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`);
-                                }}
-                                style={{
-                                  padding: "7px 6px",
-                                  borderRadius: "8px",
-                                  border: "1px solid rgba(99, 102, 241, 0.3)",
-                                  background: "rgba(99, 102, 241, 0.1)",
-                                  color: "var(--primary)",
-                                  fontSize: "0.78rem",
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  gap: "4px"
-                                }}
-                              >
-                                <FaFolderOpen size={11} /> Expediente
-                              </button>
+                            {!esCitaPasada(cita) ? (
+                              <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: "6px" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowMobileDaySheet(false);
+                                    navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`);
+                                  }}
+                                  style={{
+                                    padding: "7px 6px",
+                                    borderRadius: "8px",
+                                    border: "1px solid rgba(99, 102, 241, 0.3)",
+                                    background: "rgba(99, 102, 241, 0.1)",
+                                    color: "var(--primary)",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    gap: "4px"
+                                  }}
+                                >
+                                  <FaFolderOpen size={11} /> Expediente
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => handleIniciarReagendar(cita)}
-                                style={{
-                                  padding: "7px 6px",
-                                  borderRadius: "8px",
-                                  border: "1px solid rgba(16, 185, 129, 0.35)",
-                                  background: "rgba(16, 185, 129, 0.1)",
-                                  color: "#10b981",
-                                  fontSize: "0.78rem",
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  gap: "4px"
-                                }}
-                              >
-                                <FaRedoAlt size={11} /> Reagendar
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleIniciarReagendar(cita)}
+                                  style={{
+                                    padding: "7px 6px",
+                                    borderRadius: "8px",
+                                    border: "1px solid rgba(16, 185, 129, 0.35)",
+                                    background: "rgba(16, 185, 129, 0.1)",
+                                    color: "#10b981",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    gap: "4px"
+                                  }}
+                                >
+                                  <FaRedoAlt size={11} /> Reagendar
+                                </button>
 
-                              <button
-                                type="button"
-                                onClick={() => setCitaParaCancelar(cita)}
-                                style={{
-                                  padding: "7px 6px",
-                                  borderRadius: "8px",
-                                  border: "1px solid rgba(239, 68, 68, 0.35)",
-                                  background: "rgba(239, 68, 68, 0.1)",
-                                  color: "#ef4444",
-                                  fontSize: "0.78rem",
-                                  fontWeight: 700,
-                                  cursor: "pointer",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  gap: "4px"
-                                }}
-                              >
-                                <FaTimesCircle size={11} /> Cancelar
-                              </button>
-                            </div>
+                                <button
+                                  type="button"
+                                  onClick={() => handleIniciarCancelar(cita)}
+                                  style={{
+                                    padding: "7px 6px",
+                                    borderRadius: "8px",
+                                    border: "1px solid rgba(239, 68, 68, 0.35)",
+                                    background: "rgba(239, 68, 68, 0.1)",
+                                    color: "#ef4444",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    gap: "4px"
+                                  }}
+                                >
+                                  <FaTimesCircle size={11} /> Cancelar
+                                </button>
+                              </div>
+                            ) : (
+                              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setShowMobileDaySheet(false);
+                                    navigate(`/${rolePath}/paciente/${cita.identificadorPaciente}`);
+                                  }}
+                                  style={{
+                                    flex: 1,
+                                    padding: "7px 6px",
+                                    borderRadius: "8px",
+                                    border: "1px solid rgba(99, 102, 241, 0.3)",
+                                    background: "rgba(99, 102, 241, 0.1)",
+                                    color: "var(--primary)",
+                                    fontSize: "0.78rem",
+                                    fontWeight: 700,
+                                    cursor: "pointer",
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    justifyContent: "center",
+                                    gap: "4px"
+                                  }}
+                                >
+                                  <FaFolderOpen size={11} /> Expediente
+                                </button>
+                                <span style={{ fontSize: "0.74rem", color: "var(--text-muted)", fontWeight: 700, padding: "5px 10px", background: "rgba(100, 116, 139, 0.1)", borderRadius: "6px" }}>
+                                  Concluida
+                                </span>
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
@@ -3746,56 +3851,90 @@ export default function AgendaCitas() {
               </div>
 
               {/* Acciones */}
-              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "0.5rem", paddingTop: "0.75rem", borderTop: "1px solid #edf2f7" }}>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => {
-                    const c = citaSeleccionadaGcal;
-                    setCitaSeleccionadaGcal(null);
-                    handleIniciarReagendar(c);
-                  }}
-                  style={{ height: "36px", fontSize: "0.82rem", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
-                >
-                  <FaRedoAlt size={11} /> Reagendar
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => {
-                    const c = citaSeleccionadaGcal;
-                    setCitaSeleccionadaGcal(null);
-                    navigate(`/${rolePath}/paciente/${c.identificadorPaciente}`);
-                  }}
-                  style={{ height: "36px", fontSize: "0.82rem", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
-                >
-                  <FaFolderOpen size={11} /> Expediente
-                </button>
-                <button
-                  type="button"
-                  className="btn"
-                  onClick={() => {
-                    const c = citaSeleccionadaGcal;
-                    setCitaSeleccionadaGcal(null);
-                    setCitaParaCancelar(c);
-                  }}
-                  style={{
-                    gridColumn: "1 / -1",
-                    height: "36px",
-                    fontSize: "0.82rem",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                    gap: "6px",
-                    background: "rgba(239, 68, 68, 0.1)",
-                    color: "#dc2626",
-                    border: "1px solid rgba(239, 68, 68, 0.25)",
-                    fontWeight: 700
-                  }}
-                >
-                  <FaTimesCircle size={12} /> Cancelar Cita
-                </button>
-              </div>
+              {esCitaPasada(citaSeleccionadaGcal) ? (
+                <div style={{ marginTop: "0.5rem", paddingTop: "0.75rem", borderTop: "1px solid #edf2f7" }}>
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      background: "rgba(100, 116, 139, 0.12)",
+                      color: "#64748b",
+                      padding: "8px 12px",
+                      borderRadius: "8px",
+                      fontSize: "0.8rem",
+                      fontWeight: 700,
+                      marginBottom: "10px"
+                    }}
+                  >
+                    <span>Cita concluida</span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const c = citaSeleccionadaGcal;
+                      setCitaSeleccionadaGcal(null);
+                      navigate(`/${rolePath}/paciente/${c.identificadorPaciente}`);
+                    }}
+                    style={{ width: "100%", height: "38px", fontSize: "0.85rem", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px", fontWeight: 700 }}
+                  >
+                    <FaFolderOpen size={13} /> Ver Expediente del Paciente
+                  </button>
+                </div>
+              ) : (
+                <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "8px", marginTop: "0.5rem", paddingTop: "0.75rem", borderTop: "1px solid #edf2f7" }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() => {
+                      const c = citaSeleccionadaGcal;
+                      setCitaSeleccionadaGcal(null);
+                      handleIniciarReagendar(c);
+                    }}
+                    style={{ height: "36px", fontSize: "0.82rem", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
+                  >
+                    <FaRedoAlt size={11} /> Reagendar
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => {
+                      const c = citaSeleccionadaGcal;
+                      setCitaSeleccionadaGcal(null);
+                      navigate(`/${rolePath}/paciente/${c.identificadorPaciente}`);
+                    }}
+                    style={{ height: "36px", fontSize: "0.82rem", display: "flex", alignItems: "center", justifyContent: "center", gap: "6px" }}
+                  >
+                    <FaFolderOpen size={11} /> Expediente
+                  </button>
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      const c = citaSeleccionadaGcal;
+                      setCitaSeleccionadaGcal(null);
+                      handleIniciarCancelar(c);
+                    }}
+                    style={{
+                      gridColumn: "1 / -1",
+                      height: "36px",
+                      fontSize: "0.82rem",
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: "6px",
+                      background: "rgba(239, 68, 68, 0.1)",
+                      color: "#dc2626",
+                      border: "1px solid rgba(239, 68, 68, 0.25)",
+                      fontWeight: 700
+                    }}
+                  >
+                    <FaTimesCircle size={12} /> Cancelar Cita
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         </div>

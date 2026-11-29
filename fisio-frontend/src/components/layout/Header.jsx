@@ -2,20 +2,24 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
 import './Header.css';
-import { 
-  FiMenu, 
-  FiBell, 
-  FiChevronDown, 
-  FiActivity, 
-  FiUser, 
-  FiKey, 
-  FiClock, 
-  FiFileText, 
-  FiUserPlus, 
-  FiInfo, 
+import {
+  FiMenu,
+  FiBell,
+  FiChevronDown,
+  FiActivity,
+  FiUser,
+  FiKey,
+  FiClock,
+  FiFileText,
+  FiUserPlus,
+  FiInfo,
   FiCheckCircle,
   FiTrash2,
-  FiX
+  FiDollarSign,
+  FiAlertCircle,
+  FiX,
+  FiCalendar,
+  FiXCircle
 } from 'react-icons/fi';
 import { RxExit } from "react-icons/rx";
 import ModalCambiarContrasena from './ModalCambiarContrasena.jsx';
@@ -76,9 +80,11 @@ export default function Header({
 
   const sortNotifications = (list = []) => {
     const typePriority = (type) => {
-      if (type === 'upcoming_appointment') return 0;
-      if (type === 'new_appointment') return 1;
-      return 2;
+      if (type === 'pending_soap' || type === 'pending_note') return 0;
+      if (type === 'payment_movement') return 1;
+      if (type === 'cancelled_appointment') return 2;
+      if (type === 'new_appointment') return 3;
+      return 4;
     };
     return [...list].sort((a, b) => {
       const dateA = getNotifDateISO(a);
@@ -90,10 +96,6 @@ export default function Header({
       const prioA = typePriority(a.type);
       const prioB = typePriority(b.type);
       if (prioA !== prioB) return prioA - prioB;
-
-      if (a.type === 'upcoming_appointment' && b.type === 'upcoming_appointment') {
-        return parseHourToMinutes(a.description) - parseHourToMinutes(b.description);
-      }
 
       return new Date(b.createdAt) - new Date(a.createdAt);
     });
@@ -285,6 +287,12 @@ export default function Header({
       page === 'planesycostos'
     ) {
       list.push({ label: 'Planes y Costos', path: location.pathname });
+    } else if (
+      page === 'suscripciones-pacientes' ||
+      page === 'suscripciones'
+    ) {
+      list.push({ label: 'Finanzas', path: null });
+      list.push({ label: 'Suscripción de Pacientes', path: location.pathname });
     } else {
       list.push({ label: page ? page.charAt(0).toUpperCase() + page.slice(1) : 'Resumen' });
     }
@@ -297,13 +305,18 @@ export default function Header({
   // Helper to render icon for notification type
   const renderNotifIcon = (type) => {
     switch (type) {
-      case 'upcoming_appointment':
-        return <FiClock size={16} />;
+      case 'cancelled_appointment':
+        return <FiXCircle size={16} />;
+      case 'new_appointment':
+        return <FiCalendar size={16} />;
+      case 'payment_movement':
+      case 'pending_payment':
+        return <FiDollarSign size={16} />;
       case 'pending_soap':
       case 'pending_note':
         return <FiFileText size={16} />;
-      case 'new_patient':
-        return <FiUserPlus size={16} />;
+      case 'upcoming_appointment':
+        return <FiClock size={16} />;
       default:
         return <FiActivity size={16} />;
     }
@@ -311,21 +324,26 @@ export default function Header({
 
   const renderNotifTag = (type) => {
     switch (type) {
-      case 'upcoming_appointment':
-        return <span className="bell-type-tag tag-appointment">Cita Hoy</span>;
+      case 'cancelled_appointment':
+        return <span className="bell-type-tag tag-cancelled">Cita Cancelada</span>;
       case 'new_appointment':
-        return <span className="bell-type-tag tag-info">Nueva Cita</span>;
+        return <span className="bell-type-tag tag-new-appointment">Cita Agendada</span>;
+      case 'payment_movement':
+        return <span className="bell-type-tag tag-payment">Cobro / Caja</span>;
+      case 'pending_payment':
+        return <span className="bell-type-tag tag-urgent-payment">Cobro Urgente</span>;
       case 'pending_soap':
       case 'pending_note':
-        return <span className="bell-type-tag tag-soap">Nota SOAP (Fija)</span>;
-      case 'new_patient':
-        return <span className="bell-type-tag tag-patient">Paciente</span>;
+        return <span className="bell-type-tag tag-soap">Nota SOAP</span>;
+      case 'upcoming_appointment':
+        return <span className="bell-type-tag tag-appointment">Cita Hoy</span>;
       default:
         return <span className="bell-type-tag tag-info">Aviso</span>;
     }
   };
 
   const hasDismissibleNotifications = notifications.some(n => !isFixedNotification(n));
+  const hasUrgentPayment = notifications.some(n => n.type === 'pending_payment');
 
   return (
     <header className="header-container">
@@ -367,14 +385,14 @@ export default function Header({
         {/* Floating Bell Trigger */}
         <div className="notifications-bell-dropdown-wrapper" ref={dropdownRef}>
           <button
-            className={`header-action-icon-btn ${notifications.length > 0 ? 'has-notifications' : ''}`}
+            className={`header-action-icon-btn ${notifications.length > 0 ? 'has-notifications' : ''} ${hasUrgentPayment ? 'has-urgent-payment' : ''}`}
             onClick={() => setBellOpen(!bellOpen)}
             aria-label="Notificaciones"
             style={{ position: 'relative' }}
           >
             <FiBell size={19} />
             {notifications.length > 0 && (
-              <span className="bell-badge-count">
+              <span className={`bell-badge-count ${hasUrgentPayment ? 'badge-urgent' : ''}`}>
                 {notifications.length}
               </span>
             )}
@@ -382,7 +400,7 @@ export default function Header({
 
           {bellOpen && (
             <div className="bell-dropdown-card glass-card">
-              
+
               {/* Dropdown Header */}
               <div className="bell-dropdown-header">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -428,7 +446,7 @@ export default function Header({
                             <span className="bell-date-separator-line" />
                           </li>
                         )}
-                        <li 
+                        <li
                           className={`bell-notification-item notif-type-${notif.type || 'info'}`}
                           onClick={() => handleNotificationClick(notif)}
                           title="Haz clic para abrir el expediente"
@@ -441,7 +459,7 @@ export default function Header({
                             <div className="bell-item-header-meta">
                               {renderNotifTag(notif.type)}
                               <span className="bell-item-time">
-                                {formatDateDDMMYYYY(currentDateISO)} • {new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                                {formatDateDDMMYYYY(currentDateISO)} • {notif.createdAt && !isNaN(new Date(notif.createdAt).getTime()) ? new Date(notif.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : ''}
                               </span>
                             </div>
                             <span className="bell-item-title">
@@ -471,7 +489,7 @@ export default function Header({
 
               {/* Dropdown Footer */}
               <div className="bell-dropdown-footer">
-                <span>Selecciona una notificación para abrir su expediente</span>
+                <span>Avisos de citas y movimientos de agenda</span>
               </div>
 
             </div>

@@ -38,6 +38,7 @@ export function getUsuarioRol(user) {
     const rawRole = user?.rol || user?.role || null;
     if (rawRole === "fisioterapeuta" || rawRole === "fisioterapia") return "fisioterapia";
     if (rawRole === "nutriologa" || rawRole === "nutricion" || rawRole === "nutriología") return "nutricion";
+    if (rawRole === "recepcionista" || rawRole === "recepcion") return null;
     return rawRole;
 };
 

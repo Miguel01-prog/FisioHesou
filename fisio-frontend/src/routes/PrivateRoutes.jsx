@@ -27,6 +27,7 @@ export default function PrivateRoute({ children, allowedRoles = [] }) {
     const defaultRedirect = 
       userRole === 'fisioterapeuta' ? '/fisioterapeuta' :
       userRole === 'nutriologa' ? '/nutriologa' :
+      userRole === 'recepcionista' ? '/recepcionista' :
       userRole === 'superadmin' ? '/admin' : '/login';
 
     return <Navigate to={defaultRedirect} replace />;

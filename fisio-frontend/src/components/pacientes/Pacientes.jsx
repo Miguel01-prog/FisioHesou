@@ -13,7 +13,9 @@ import {
   FaExclamationTriangle,
   FaUserPlus,
   FaChevronDown,
-  FaChevronUp
+  FaChevronUp,
+  FaTag,
+  FaBoxOpen
 } from "react-icons/fa";
 import api from "../../api";
 import LoadingSpinner from "../layout/LoadingSpinner";
@@ -27,6 +29,7 @@ export default function ListaPacientes() {
   const [cargando, setCargando] = useState(true);
   const [cargandoFicha, setCargandoFicha] = useState(false);
   const [selectedPaciente, setSelectedPaciente] = useState(null);
+  const [suscripcionPaciente, setSuscripcionPaciente] = useState(null);
   const [mobileAccordionOpen, setMobileAccordionOpen] = useState(false);
   const [tieneHistorial, setTieneHistorial] = useState(null);
   const [showModalCita, setShowModalCita] = useState(false);
@@ -35,6 +38,64 @@ export default function ListaPacientes() {
   const [searchQuery, setSearchQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
   const recordsPerPage = 6;
+  const renderPlanBadge = (sub) => {
+    if (!sub) {
+      return (
+        <span style={{
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.35rem",
+          color: "#64748b",
+          fontSize: "0.82rem",
+          fontWeight: "600",
+          background: "rgba(148, 163, 184, 0.12)",
+          padding: "3px 9px",
+          borderRadius: "6px"
+        }}>
+          <FaTag size={10} style={{ opacity: 0.6 }} /> Sin plan asignado
+        </span>
+      );
+    }
+
+    const esPagado = sub.estadoPago === "pagado" || sub.saldoPendiente === 0;
+    return (
+      <div style={{ display: "inline-flex", alignItems: "center", gap: "0.45rem", flexWrap: "wrap" }}>
+        <span style={{
+          fontWeight: "700",
+          color: "var(--primary, #5e50a1)",
+          fontSize: "0.88rem",
+          display: "inline-flex",
+          alignItems: "center",
+          gap: "0.35rem"
+        }}>
+          <FaBoxOpen size={12} /> {sub.planNombre}
+        </span>
+        {sub.sesionesTotales > 1 && (
+          <span style={{
+            fontSize: "0.75rem",
+            padding: "2px 7px",
+            borderRadius: "4px",
+            background: "rgba(99, 102, 241, 0.12)",
+            color: "var(--primary, #5e50a1)",
+            fontWeight: "700"
+          }}>
+            {sub.sesionesRestantes} de {sub.sesionesTotales} disponibles
+          </span>
+        )}
+        <span style={{
+          fontSize: "0.72rem",
+          padding: "2px 6px",
+          borderRadius: "4px",
+          background: esPagado ? "rgba(16, 185, 129, 0.12)" : "rgba(245, 158, 11, 0.12)",
+          color: esPagado ? "#10b981" : "#d97706",
+          fontWeight: "700"
+        }}>
+          {esPagado ? "Pagado" : `Pendiente (${(sub.saldoPendiente || sub.costoTotal || 0).toLocaleString()} MXN)`}
+        </span>
+      </div>
+    );
+  };
+
   const { user } = useAuth();
   const navigate = useNavigate();
   const [citasPaciente, setCitasPaciente] = useState([]);
@@ -45,6 +106,9 @@ export default function ListaPacientes() {
       setCargandoFicha(true);
       const { data } = await api.get(`/citas/detalles-paciente/${identificadorPaciente}`);
       setCitasPaciente(data.historial || []);
+      if (data.suscripcion !== undefined) {
+        setSuscripcionPaciente(data.suscripcion);
+      }
     } catch (err) {
       console.error("Error al cargar citas de paciente:", err);
       setCitasPaciente([]);
@@ -75,9 +139,12 @@ export default function ListaPacientes() {
         }
         setTieneHistorial(tieneHist);
 
-        // 2. Cargar Citas
+        // 2. Cargar Citas y Suscripción
         const { data } = await api.get(`/citas/detalles-paciente/${selectedPaciente.identificadorPaciente}`);
         setCitasPaciente(data.historial || []);
+        if (data.suscripcion !== undefined) {
+          setSuscripcionPaciente(data.suscripcion);
+        }
       } catch (err) {
         console.error("Error al cargar datos de la ficha:", err);
       } finally {
@@ -104,6 +171,7 @@ export default function ListaPacientes() {
       // Seleccionar el primer paciente por defecto al inicio para la vista de escritorio
       if (data && data.length > 0) {
         setSelectedPaciente(data[0]);
+        setSuscripcionPaciente(data[0].suscripcion || null);
         localStorage.setItem("dataPaciente", JSON.stringify(data[0]));
       }
     } catch (error) {
@@ -119,6 +187,7 @@ export default function ListaPacientes() {
       setMobileAccordionOpen((prev) => !prev);
     } else {
       setSelectedPaciente(p);
+      setSuscripcionPaciente(p.suscripcion || null);
       setMobileAccordionOpen(true);
       localStorage.setItem("dataPaciente", JSON.stringify(p));
     }
@@ -354,7 +423,7 @@ export default function ListaPacientes() {
                                   </div>
                                 ) : (
                                   <>
-                                    <div className="patient-mobile-accordion-grid">
+                                    <div className="patient-mobile-accordion-grid" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '0.75rem' }}>
                                       <div className="patient-mobile-accordion-item">
                                         <span className="patient-detail-info-label">Edad</span>
                                         <span className="patient-detail-info-value">{p.edad || 'No especificada'} años</span>
@@ -373,7 +442,7 @@ export default function ListaPacientes() {
                                         </span>
                                       </div>
 
-                                      <div className="patient-mobile-accordion-item" style={{ gridColumn: '1 / -1' }}>
+                                      <div className="patient-mobile-accordion-item">
                                         <span className="patient-detail-info-label">Próxima cita</span>
                                         <span className="patient-detail-info-value">
                                           {siguienteCita ? (
@@ -385,6 +454,13 @@ export default function ListaPacientes() {
                                               <FaExclamationTriangle size={11} /> Sin cita próxima
                                             </span>
                                           )}
+                                        </span>
+                                      </div>
+
+                                      <div className="patient-mobile-accordion-item">
+                                        <span className="patient-detail-info-label">Plan o Paquete</span>
+                                        <span className="patient-detail-info-value">
+                                          {renderPlanBadge(suscripcionPaciente || p.suscripcion || selectedPaciente?.suscripcion)}
                                         </span>
                                       </div>
                                     </div>
@@ -557,7 +633,7 @@ export default function ListaPacientes() {
                         ) : 'Ninguna registrada'}
                       </span>
                     </div>
-                    <div className="patient-detail-info-item" style={{ gridColumn: 'span 2' }}>
+                    <div className="patient-detail-info-item">
                       <span className="patient-detail-info-label">Próxima cita</span>
                       <span className="patient-detail-info-value">
                         {siguienteCita ? (
@@ -569,6 +645,13 @@ export default function ListaPacientes() {
                             <FaExclamationTriangle size={12} /> Sin cita próxima
                           </span>
                         )}
+                      </span>
+                    </div>
+
+                    <div className="patient-detail-info-item">
+                      <span className="patient-detail-info-label">Plan o Paquete</span>
+                      <span className="patient-detail-info-value">
+                        {renderPlanBadge(suscripcionPaciente || selectedPaciente?.suscripcion)}
                       </span>
                     </div>
                   </div>

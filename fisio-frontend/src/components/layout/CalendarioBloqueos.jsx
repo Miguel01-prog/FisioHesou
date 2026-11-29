@@ -13,9 +13,13 @@ const WORK_HOURS = [
   "08:00", "09:00", "10:00", "11:00",
   "12:00", "13:00", "14:00", "15:00",
   "16:00", "17:00", "18:00", "19:00",
+  "20:00", "21:00", "22:00"
 ];
 
-const CalendarioBloqueo = ({ role }) => {
+const CalendarioBloqueo = ({ role: initialRole }) => {
+  const userStoredGlobal = JSON.parse(localStorage.getItem("user") || "{}");
+  const isRecepcion = userStoredGlobal?.role === 'recepcionista';
+  const [selectedRole, setSelectedRole] = useState(initialRole || 'fisioterapia');
   const [blockedDatesAdmin, setBlockedDatesAdmin] = useState([]);
   const [blockedHoursAdmin, setBlockedHoursAdmin] = useState({});
   const [blockedNotesAdmin, setBlockedNotesAdmin] = useState({});
@@ -34,7 +38,7 @@ const CalendarioBloqueo = ({ role }) => {
         const userStored = JSON.parse(localStorage.getItem("user"));
         const clientId = userStored?.client?._id || (typeof userStored?.client === "string" ? userStored.client : "");
         const query = clientId ? `?clientId=${clientId}` : "";
-        const { data } = await api.get(`/horarios/${role}${query}`);
+        const { data } = await api.get(`/horarios/${selectedRole}${query}`);
         setBlockedDatesAdmin(data.blockedDatesAdmin || []);
         setBlockedHoursAdmin(data.blockedHoursAdmin || {});
         setBlockedNotesAdmin(data.blockedNotesAdmin || {});
@@ -47,7 +51,7 @@ const CalendarioBloqueo = ({ role }) => {
       }
     };
     fetchBlockedData();
-  }, [role]);
+  }, [selectedRole]);
 
   // Día lleno
   const isDayFullyBlocked = (fechaStr) => {
@@ -93,7 +97,7 @@ const CalendarioBloqueo = ({ role }) => {
       .map(([day]) => day);
 
     try {
-      await api.post(`/horarios/${role}`, {
+      await api.post(`/horarios/${selectedRole}`, {
         blockedDates: newBlockedDates,
         blockedHours: newBlockedHours,
         blockedNotes: newBlockedNotes,
@@ -126,7 +130,7 @@ const CalendarioBloqueo = ({ role }) => {
 
     try {
       setLoading(true);
-      await api.post(`/horarios/${role}`, {
+      await api.post(`/horarios/${selectedRole}`, {
         blockedDates: newBlockedDates,
         blockedHours: newBlockedHours,
         blockedNotes: newBlockedNotes,
@@ -177,8 +181,54 @@ const CalendarioBloqueo = ({ role }) => {
 
         {/* Left Card: Calendar */}
         <div className="auth-card" style={{ marginTop: 0, padding: '2rem' }}>
-          <div className="card-header-split" style={{ marginBottom: "1rem" }}>
+          <div className="card-header-split" style={{ marginBottom: "1rem", display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px" }}>
             <h2 className="title_card" style={{ margin: 0 }}>Control de Horarios</h2>
+            {isRecepcion && (
+              <div style={{ display: 'inline-flex', background: 'rgba(0,0,0,0.06)', padding: '3px', borderRadius: '10px' }}>
+                <button
+                  type="button"
+                  style={{
+                    padding: '5px 14px',
+                    fontSize: '0.82rem',
+                    border: 'none',
+                    borderRadius: '7px',
+                    cursor: 'pointer',
+                    background: selectedRole === 'fisioterapia' ? 'var(--primary)' : 'transparent',
+                    color: selectedRole === 'fisioterapia' ? '#fff' : 'var(--text-muted)',
+                    fontWeight: '700'
+                  }}
+                  onClick={() => {
+                    setSelectedRole('fisioterapia');
+                    setSelectedDay(null);
+                    setSelectedHours([]);
+                    setNoteText('');
+                  }}
+                >
+                  Fisioterapia
+                </button>
+                <button
+                  type="button"
+                  style={{
+                    padding: '5px 14px',
+                    fontSize: '0.82rem',
+                    border: 'none',
+                    borderRadius: '7px',
+                    cursor: 'pointer',
+                    background: selectedRole === 'nutriologa' ? 'var(--primary)' : 'transparent',
+                    color: selectedRole === 'nutriologa' ? '#fff' : 'var(--text-muted)',
+                    fontWeight: '700'
+                  }}
+                  onClick={() => {
+                    setSelectedRole('nutriologa');
+                    setSelectedDay(null);
+                    setSelectedHours([]);
+                    setNoteText('');
+                  }}
+                >
+                  Nutrición
+                </button>
+              </div>
+            )}
           </div>
           <hr style={{ marginBottom: "1.5rem" }} />
 

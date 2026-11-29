@@ -279,7 +279,7 @@ export default function UsersPage() {
                       fontWeight: "600",
                       textTransform: "capitalize"
                     }}>
-                      {u.role === "fisioterapeuta" ? "Fisioterapeuta" : "Nutrióloga"}
+                      {u.role === "fisioterapeuta" ? "Fisioterapeuta" : u.role === "nutriologa" ? "Nutrióloga" : u.role === "recepcionista" ? "Recepcionista" : u.role}
                     </span>
                   </div>
 

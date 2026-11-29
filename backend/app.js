@@ -18,6 +18,8 @@ import clientRoutes from "./routes/client.routes.js";
 import moduleRoutes from "./routes/module.routes.js";
 import expedienteArchivosRoutes from "./routes/expediente-archivo.routes.js";
 import costosPlanesRoutes from "./routes/costos-planes.routes.js";
+import suscripcionesRoutes from "./routes/suscripciones.routes.js";
+import movimientosCajaRoutes from "./routes/movimientos-caja.routes.js";
 import path from "path";
 
 const app = express();
@@ -121,6 +123,8 @@ app.use("/api/notifications", notificationRoutes);
 app.use("/api/clients", clientRoutes);
 app.use("/api/modules", moduleRoutes);
 app.use("/api/costos-planes", costosPlanesRoutes);
+app.use("/api/suscripciones-pacientes", suscripcionesRoutes);
+app.use("/api/movimientos-caja", movimientosCajaRoutes);
 app.use("/api/expediente-archivos", expedienteArchivosRoutes);
 
 export default app;

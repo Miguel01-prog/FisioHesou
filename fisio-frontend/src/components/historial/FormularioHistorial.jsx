@@ -25,6 +25,7 @@ import {
   FaSearch,
   FaNotesMedical,
   FaFileSignature,
+  FaCreditCard,
   FaArrowLeft,
   FaArrowRight,
   FaSave,
@@ -236,8 +237,34 @@ const FormularioHistorial = () => {
     edad: "",
     telefono: "",
     email: "",
-    area: "fisioterapeuta"
+    area: "fisioterapeuta",
+    planId: "",
+    estadoPago: "pendiente",
+    metodoPago: "efectivo"
   });
+  const [planesDisponibles, setPlanesDisponibles] = useState([]);
+
+  useEffect(() => {
+    const fetchPlanes = async () => {
+      try {
+        const { data } = await api.get("/costos-planes");
+        const list = Array.isArray(data) ? data : (data.planes || []);
+        const activos = list.filter(p => p.activo !== false);
+        setPlanesDisponibles(activos);
+        if (activos.length > 0) {
+          setNewPatientData(prev => ({
+            ...prev,
+            planId: prev.planId || activos[0]._id
+          }));
+        }
+      } catch (err) {
+        console.error("Error al cargar planes en creación de paciente:", err);
+      }
+    };
+    if (isNewPatient) {
+      fetchPlanes();
+    }
+  }, [isNewPatient]);
 
   const [activeTab, setActiveTab] = useState("datosPersonales");
 
@@ -1039,6 +1066,13 @@ const FormularioHistorial = () => {
           return;
         }
 
+        if (!newPatientData.planId) {
+          showError("Plan requerido", "Por favor seleccione un plan o costo para el nuevo paciente.");
+          isSubmittingRef.current = false;
+          setLoading(false);
+          return;
+        }
+
         try {
           const resPaciente = await api.post("/pacientes", {
             nombres: newPatientData.nombres,
@@ -1047,7 +1081,10 @@ const FormularioHistorial = () => {
             edad: parseInt(newPatientData.edad),
             telefono: newPatientData.telefono,
             email: formData.correoElectronico || newPatientData.email,
-            area: newPatientData.area
+            area: newPatientData.area,
+            planId: newPatientData.planId,
+            estadoPago: newPatientData.estadoPago,
+            metodoPago: newPatientData.metodoPago
           });
           pacienteObj = resPaciente.data.paciente;
           finalPacienteId = pacienteObj.identificadorPaciente;
@@ -1295,6 +1332,9 @@ const FormularioHistorial = () => {
             <button type="button" className={`tab ${activeTab === "archivos" ? "active" : ""}`} onClick={() => setActiveTab("archivos")}>
               <FaXRay style={{ marginRight: "6px" }} /> Radiografías y Recetas {archivosExpedienteForm.length > 0 && `(${archivosExpedienteForm.length})`}
             </button>
+            <button type="button" className={`tab ${activeTab === "planCosto" ? "active" : ""}`} onClick={() => setActiveTab("planCosto")}>
+              <FaCreditCard style={{ marginRight: "6px" }} /> Plan y Costo
+            </button>
             <button type="button" className={`tab ${activeTab === "consentimiento" ? "active" : ""}`} onClick={() => setActiveTab("consentimiento")}>
               <FaFileSignature style={{ marginRight: "6px" }} /> Consentimiento
             </button>
@@ -1476,6 +1516,102 @@ const FormularioHistorial = () => {
                       <input type="email" name="correoElectronico" className="input" value={formData.correoElectronico} onChange={handleInputChange} placeholder="Ej. correo@paciente.com" />
                     </div>
                   </div>
+
+
+                </div>
+              </div>
+            )}
+
+            {activeTab === "planCosto" && (
+              <div className="tab-content">
+                <div className="clinical-form-section">
+                  <h3 className="clinical-section-title">
+                    <FaCreditCard style={{ marginRight: "8px" }} /> Plan de Tratamiento y Costos
+                  </h3>
+
+                  <div className="clinical-grid-3">
+                    <div className="col col-span-2">
+                      <label className="form-label">Seleccionar Plan o Servicio *</label>
+                      <select
+                        className="input"
+                        value={newPatientData.planId}
+                        onChange={(e) => setNewPatientData(prev => ({ ...prev, planId: e.target.value }))}
+                        required
+                      >
+                        <option value="">-- Seleccionar Plan o Servicio del Catálogo --</option>
+                        {planesDisponibles.map(p => (
+                          <option key={p._id} value={p._id}>
+                            {p.nombre} — ${p.costo?.toLocaleString()} MXN ({p.sesiones || 1} {p.sesiones === 1 ? "sesión" : "sesiones"})
+                          </option>
+                        ))}
+                      </select>
+                      <span className="form-hint" style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px", display: "block" }}>
+                        Planes sincronizados desde Finanzas / Catálogo de Costos.
+                      </span>
+                    </div>
+
+                    <div className="col">
+                      <label className="form-label">Estado de Pago Inicial</label>
+                      <select
+                        className="input"
+                        value={newPatientData.estadoPago}
+                        onChange={(e) => setNewPatientData(prev => ({ ...prev, estadoPago: e.target.value }))}
+                      >
+                        <option value="pendiente">Pendiente de Pago (Alerta urgente)</option>
+                        <option value="pagado">Pagado al Dar de Alta (Ingreso en caja)</option>
+                      </select>
+                    </div>
+
+                    {newPatientData.estadoPago === "pagado" && (
+                      <div className="col">
+                        <label className="form-label">Método de Pago</label>
+                        <select
+                          className="input"
+                          value={newPatientData.metodoPago}
+                          onChange={(e) => setNewPatientData(prev => ({ ...prev, metodoPago: e.target.value }))}
+                        >
+                          <option value="efectivo">Efectivo</option>
+                          <option value="tarjeta">Tarjeta (Terminal / Débito / Crédito)</option>
+                          <option value="transferencia">Transferencia Bancaria</option>
+                        </select>
+                      </div>
+                    )}
+                  </div>
+
+                  {(() => {
+                    const planSel = planesDisponibles.find(p => p._id === newPatientData.planId);
+                    if (!planSel) return null;
+                    return (
+                      <div className="specialty-card-glass" style={{ marginTop: "1.5rem", padding: "1.25rem", borderRadius: "12px", border: "1px solid var(--border-light)" }}>
+                        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", flexWrap: "wrap", gap: "10px", marginBottom: "0.75rem" }}>
+                          <h4 style={{ margin: 0, fontWeight: "700", color: "var(--primary)", fontSize: "1.1rem" }}>
+                            {planSel.nombre}
+                          </h4>
+                          <span style={{ background: "var(--primary)", color: "#fff", padding: "4px 12px", borderRadius: "20px", fontWeight: "700", fontSize: "0.88rem" }}>
+                            ${planSel.costo?.toLocaleString()} MXN
+                          </span>
+                        </div>
+                        <div className="clinical-grid-2" style={{ gap: "0.75rem", fontSize: "0.9rem", color: "var(--text-main, #334155)" }}>
+                          <div>
+                            <strong>Sesiones incluidas:</strong> {planSel.sesiones || 1}
+                          </div>
+                          <div>
+                            <strong>Costo promedio por sesión:</strong> ${Math.round((planSel.costo || 0) / (planSel.sesiones || 1)).toLocaleString()} MXN
+                          </div>
+                          <div>
+                            <strong>Tipo de servicio:</strong> {planSel.tipo === "paquete" ? "Paquete de Tratamiento" : "Consulta / Sesión Individual"}
+                          </div>
+                          <div>
+                            <strong>Área:</strong> {planSel.area || newPatientData.area || "Fisioterapia"}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  <div className="nota-informativa" style={{ marginTop: "1.5rem", padding: "12px 16px", background: "rgba(99, 102, 241, 0.04)", borderRadius: "8px", borderLeft: "4px solid var(--primary)", fontSize: "0.88rem", color: "var(--text-muted, #475569)" }}>
+                    💡 <strong>Control automático:</strong> Al guardar este expediente, el plan quedará activado en el perfil del paciente. Si se dejó como <em>Pendiente</em>, se enviará una notificación urgente a recepción para su cobro y se sincronizará con la agenda.
+                  </div>
                 </div>
               </div>
             )}
@@ -1547,8 +1683,28 @@ const FormularioHistorial = () => {
                     </p>
                   </div>
 
+                  <div style={{ marginBottom: "1.5rem" }}>
+                    <h4 style={{ fontWeight: "800", color: "var(--primary)", borderBottom: "1px solid var(--border-light)", paddingBottom: "4px", marginBottom: "8px", fontSize: "1rem" }}>
+                      7. Política de Cancelación y Reprogramación de Citas
+                    </h4>
+                    <p style={{ margin: "0 0 6px 0", fontSize: "0.95rem", textAlign: "justify" }}>
+                      Con el objetivo de garantizar una atención oportuna y respetar la disponibilidad de los horarios clínicos:
+                    </p>
+                    <ul style={{ margin: 0, paddingLeft: "20px", fontSize: "0.92rem", color: "#334155", lineHeight: "1.6" }}>
+                      <li style={{ marginBottom: "6px" }}>
+                        <strong>Anticipación obligatoria:</strong> Cualquier cancelación o reprogramación de cita debe notificarse con un mínimo de <strong>24 horas de anticipación</strong> a la hora agendada.
+                      </li>
+                      <li style={{ marginBottom: "6px" }}>
+                        <strong>Cancelación tardía o inasistencia:</strong> Las citas canceladas con menos de 24 horas de anticipación o la inasistencia sin previo aviso se considerarán como <strong>sesión consumida</strong> del paquete contratado o generarán el cobro correspondiente de la tarifa de consulta.
+                      </li>
+                      <li>
+                        <strong>Tolerancia de puntualidad:</strong> Se otorga un margen de tolerancia máximo de <strong>10 minutos</strong> para iniciar la sesión. Posterior a este tiempo, la duración de la consulta se ajustará al tiempo restante o se considerará inasistencia para evitar demoras a los pacientes subsecuentes.
+                      </li>
+                    </ul>
+                  </div>
+
                   <div style={{ marginBottom: "2.5rem" }}>
-                    <h4 style={{ fontWeight: "800", color: "var(--primary)", borderBottom: "1px solid var(--border-light)", paddingBottom: "4px", marginBottom: "8px", fontSize: "1rem" }}>7. Declaración del Paciente</h4>
+                    <h4 style={{ fontWeight: "800", color: "var(--primary)", borderBottom: "1px solid var(--border-light)", paddingBottom: "4px", marginBottom: "8px", fontSize: "1rem" }}>8. Declaración del Paciente</h4>
                     <p style={{ margin: "0 0 6px 0", fontSize: "0.95rem" }}>Declaro que:</p>
                     <ul style={{ margin: 0, paddingLeft: "20px", fontSize: "0.92rem", color: "#334155" }}>
                       <li>He leído y comprendido el presente documento.</li>
@@ -1842,8 +1998,7 @@ const FormularioHistorial = () => {
                                 background: "rgba(255, 255, 255, 0.02)",
                                 border: "1px solid var(--border-light)",
                                 borderRadius: "8px",
-                                padding: "0.6rem 1rem",
-                                gap: "1rem"
+                                padding: "0.6rem 1rem"
                               }}
                             >
                               <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flex: 1, flexWrap: "wrap" }}>
@@ -2724,7 +2879,7 @@ const FormularioHistorial = () => {
                     type="button"
                     className="btn btn-outline"
                     onClick={() => {
-                      const tabs = ["datosPersonales", "AnaAnte", "evaluacion", "soap", "archivos", "consentimiento"];
+                      const tabs = ["datosPersonales", "AnaAnte", "evaluacion", "soap", "archivos", "planCosto", "consentimiento"];
                       const prevIndex = tabs.indexOf(activeTab) - 1;
                       if (prevIndex >= 0) setActiveTab(tabs[prevIndex]);
                       window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2742,7 +2897,7 @@ const FormularioHistorial = () => {
                     type="button"
                     className="btn btn-primary hover-grow"
                     onClick={() => {
-                      const tabs = ["datosPersonales", "AnaAnte", "evaluacion", "soap", "archivos", "consentimiento"];
+                      const tabs = ["datosPersonales", "AnaAnte", "evaluacion", "soap", "archivos", "planCosto", "consentimiento"];
                       const nextIndex = tabs.indexOf(activeTab) + 1;
                       if (nextIndex < tabs.length) setActiveTab(tabs[nextIndex]);
                       window.scrollTo({ top: 0, behavior: "smooth" });

@@ -30,6 +30,8 @@ export default function LoginPage() {
         navigate('/fisioterapeuta');
       } else if (res.data.role === 'nutriologa') {
         navigate('/nutriologa');
+      } else if (res.data.role === 'recepcionista') {
+        navigate('/recepcionista');
       } else if (res.data.role === 'superadmin') {
         navigate('/admin');
       } else {

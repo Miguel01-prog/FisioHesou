@@ -7,6 +7,8 @@ import PrivateRoute from './PrivateRoutes.jsx';
 import AdminLayout from '../components/layout/AdminLayout';
 import FisioLayout from '../components/layout/FisioLayout';
 import NutriologaLayout from '../components/layout/NutriologaLayout';
+import RecepcionLayout from '../components/layout/RecepcionLayout';
+import DashboardRecepcion from '../pages/recepcion/DashboardRecepcion';
 
 // Páginas
 import Dashboard from '../pages/admin/Dashboard';
@@ -19,6 +21,7 @@ import DashboardFisio from '../pages/fisioterapeuta/Dashboard-fisio.jsx';
 import DashboardNutri from '../pages/nutriologa/Dashboard-nutri.jsx';
 import BloquearHorarioFisio from '../pages/fisioterapeuta/BloquearHorario.jsx';
 import BloquearHorarioNutri from '../pages/nutriologa/BloquearHorario.jsx';
+import CalendarioBloqueo from '../components/layout/CalendarioBloqueos.jsx';
 import AgendaCitas from '../components/layout/AgendarCitas.jsx';
 // Componentes Pacientes
 import PacienteDetalle from '../components/pacientes/PacienteDetalle.jsx';
@@ -35,7 +38,10 @@ import VistaHistorial from '../components/historial/VistaHistorial.jsx';
 import Notas from '../components/notas/NuevaNota.jsx';
 import NotaDetalle from '../components/notas/DetalleNota.jsx';
 
-// Información clínica
+// Finanzas
+import SuscripcionesPacientes from '../components/finanzas/SuscripcionesPacientes.jsx';
+import MovimientosEfectivo from '../components/finanzas/MovimientosEfectivo.jsx';
+
 
 
 
@@ -53,6 +59,23 @@ export default function AppRouter() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route path="/citas/:subdomain" element={<AppointmentForm />} />
+
+      {/* Recepcionista (Acceso a cobros, agenda y configuración autorizada) */}
+      <Route
+        path="/recepcionista"
+        element={
+          <PrivateRoute allowedRoles={['recepcionista']}>
+            <RecepcionLayout />
+          </PrivateRoute>
+        }
+      >
+        <Route index element={<DashboardRecepcion />} />
+        <Route path="agenda" element={<AgendaCitas />} />
+        <Route path="bloquear" element={<CalendarioBloqueo />} />
+        <Route path="bloquear-horario" element={<CalendarioBloqueo />} />
+        <Route path="ejercicios" element={<ConfiguracionEjercicios />} />
+        <Route path="perfil" element={<ProfilePage />} />
+      </Route>
 
       {/* Superadmin */}
       <Route
@@ -98,6 +121,10 @@ export default function AppRouter() {
 
         <Route path="antecedentes" element={<Antecedentes />} />
         <Route path="ejercicios" element={<ConfiguracionEjercicios />} />
+        <Route path="movimientos-caja" element={<MovimientosEfectivo />} />
+        <Route path="movimientos" element={<MovimientosEfectivo />} />
+        <Route path="suscripciones-pacientes" element={<SuscripcionesPacientes />} />
+        <Route path="suscripciones" element={<SuscripcionesPacientes />} />
         <Route path="planes" element={<PlanesYCobros />} />
         <Route path="planes-cobros" element={<PlanesYCobros />} />
         <Route path="planes-y-costos" element={<PlanesYCobros />} />
@@ -131,6 +158,10 @@ export default function AppRouter() {
 
         <Route path="antecedentes" element={<Antecedentes />} />
         <Route path="ejercicios" element={<ConfiguracionEjercicios />} />
+        <Route path="movimientos-caja" element={<MovimientosEfectivo />} />
+        <Route path="movimientos" element={<MovimientosEfectivo />} />
+        <Route path="suscripciones-pacientes" element={<SuscripcionesPacientes />} />
+        <Route path="suscripciones" element={<SuscripcionesPacientes />} />
         <Route path="planes" element={<PlanesYCobros />} />
         <Route path="planes-cobros" element={<PlanesYCobros />} />
         <Route path="planes-y-costos" element={<PlanesYCobros />} />

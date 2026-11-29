@@ -6,7 +6,7 @@ const userSchema = new mongoose.Schema({
   password: { type: String, required: true },
   role: { 
     type: String, 
-    enum: ['fisioterapeuta', 'nutriologa', 'superadmin'], 
+    enum: ['fisioterapeuta', 'nutriologa', 'superadmin', 'recepcionista'], 
     required: true 
   },
   clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },

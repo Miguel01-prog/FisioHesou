@@ -4,6 +4,7 @@ import { useAuth } from '../../context/AuthContext.jsx';
 import api from '../../api.js';
 import LoadingSpinner from '../../components/layout/LoadingSpinner.jsx';
 import ModalCancelarCita from '../../components/layout/ModalCancelarCita.jsx';
+import ModalCompletarSesion from '../../components/layout/ModalCompletarSesion.jsx';
 import {
   showSuccess,
   showError,
@@ -43,6 +44,7 @@ export default function DashboardFisio() {
   const [statusFilter, setStatusFilter] = useState('todas'); // 'todas', 'pendientes', 'completadas'
   const [pendingNotes, setPendingNotes] = useState([]);
   const [citaParaCancelar, setCitaParaCancelar] = useState(null);
+  const [citaParaCompletar, setCitaParaCompletar] = useState(null);
   const [stats, setStats] = useState({
     pacientesTotales: 0,
     citasTotales: 0,
@@ -245,25 +247,42 @@ export default function DashboardFisio() {
     }
   };
 
-  const completeSession = async (id, name) => {
-    try {
-      await api.put(`/citas/${id}/estado`, { estado: 'Completado' });
-      setPatients(prev => prev.map(p => {
-        if (p.id === id) {
-          return { ...p, status: 'Completado', pain: '1/10', painLevel: 'low' };
-        }
-        return p;
-      }));
-      setStats(prev => ({ ...prev, completadasHoy: prev.completadasHoy + 1 }));
-      showSuccess('Sesión Completada', `¡Tratamiento de ${name} finalizado con éxito!`);
-    } catch (err) {
-      console.warn("Error al actualizar estatus en servidor:", err.message);
-      setPatients(prev => prev.map(p => {
-        if (p.id === id) return { ...p, status: 'Completado' };
-        return p;
-      }));
-      setStats(prev => ({ ...prev, completadasHoy: prev.completadasHoy + 1 }));
-      showSuccess('Sesión Completada', `Estatus actualizado a Completado.`);
+  const completeSession = (patientOrId, maybeName) => {
+    if (patientOrId && typeof patientOrId === 'object') {
+      setCitaParaCompletar(patientOrId);
+    } else {
+      const targetId = patientOrId;
+      const found = patients.find(p => p.id === targetId || p._id === targetId);
+      if (found) {
+        setCitaParaCompletar(found);
+      } else {
+        setCitaParaCompletar({
+          id: targetId,
+          _id: targetId,
+          name: maybeName || "Paciente",
+          identificadorPaciente: targetId,
+          area: "fisioterapia"
+        });
+      }
+    }
+  };
+
+  const handleSessionCompleted = (updatedData) => {
+    const targetId = updatedData?.id || updatedData?._id;
+    const name = updatedData?.name || "Paciente";
+
+    setPatients(prev => prev.map(p => {
+      if (p.id === targetId || p._id === targetId) {
+        return { ...p, status: 'Completado', pain: '1/10', painLevel: 'low' };
+      }
+      return p;
+    }));
+    setStats(prev => ({ ...prev, completadasHoy: prev.completadasHoy + 1 }));
+
+    if (updatedData?.actionType === 'paquete') {
+      showSuccess('Sesión Completada', '¡Se descontó 1 sesión del paquete de ' + name + ' y la cita fue finalizada!');
+    } else {
+      showSuccess('Sesión Completada', '¡Tratamiento de ' + name + ' finalizado y cobro registrado en caja!');
     }
   };
 
@@ -325,7 +344,7 @@ export default function DashboardFisio() {
               <button
                 className="btn btn-primary"
                 style={{ width: 'auto', height: '32px', fontSize: '0.8rem', padding: '0 10px', display: 'flex', alignItems: 'center', gap: '0.25rem', background: 'rgba(99, 102, 241, 0.1)', color: 'var(--primary)', border: '1px solid rgba(99, 102, 241, 0.2)' }}
-                onClick={() => completeSession(patient.id, patient.name)}
+                onClick={() => completeSession(patient)}
                 title="Completar sesión"
               >
                 <FiCheckCircle /> Completar
@@ -413,7 +432,7 @@ export default function DashboardFisio() {
             <button
               className="btn btn-primary"
               style={{ gridColumn: 'span 2', height: '36px', fontSize: '0.825rem', gap: '0.25rem', width: '100%', justifyContent: 'center' }}
-              onClick={() => completeSession(patient.id, patient.name)}
+              onClick={() => completeSession(patient)}
             >
               <FiCheckCircle /> Completar Sesión
             </button>
@@ -453,6 +472,15 @@ export default function DashboardFisio() {
             const targetId = updated?._id || citaParaCancelar.id;
             setPatients(prev => prev.filter(p => p.id !== targetId && p._id !== targetId));
           }}
+        />
+      )}
+
+      {citaParaCompletar && (
+        <ModalCompletarSesion
+          isOpen={Boolean(citaParaCompletar)}
+          patient={citaParaCompletar}
+          onClose={() => setCitaParaCompletar(null)}
+          onSuccess={handleSessionCompleted}
         />
       )}
 
@@ -557,7 +585,7 @@ export default function DashboardFisio() {
                 <button
                   className="btn btn-primary"
                   style={{ height: "36px", fontSize: "0.825rem" }}
-                  onClick={() => completeSession(nextAppointment.id, nextAppointment.name)}
+                  onClick={() => completeSession(nextAppointment)}
                 >
                   <FiCheckCircle /> Concluir Sesión
                 </button>

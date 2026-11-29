@@ -33,6 +33,8 @@ export default function ProfilePage() {
   const [saving, setSaving] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
 
+  const isRecepcionista = role === "recepcionista" || user?.role === "recepcionista";
+
   const canvasRef = useRef(null);
   const [isDrawing, setIsDrawing] = useState(false);
 
@@ -57,7 +59,7 @@ export default function ProfilePage() {
   }, []);
 
   useEffect(() => {
-    if (loading) return;
+    if (loading || isRecepcionista) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d");
@@ -160,6 +162,33 @@ export default function ProfilePage() {
 
   const handleSaveProfile = async (e) => {
     e.preventDefault();
+
+    if (isRecepcionista) {
+      if (!newPassword) {
+        return showError("Contraseña requerida", "Por favor ingresa o genera una nueva contraseña.");
+      }
+      if (newPassword.length < 6) {
+        return showError("Contraseña corta", "La contraseña debe tener al menos 6 caracteres.");
+      }
+
+      setSaving(true);
+      try {
+        await api.put("/auth/profile", {
+          newPassword
+        });
+
+        showSuccess("Contraseña Actualizada", "Tu contraseña ha sido actualizada con éxito.");
+        setNewPassword("");
+      } catch (err) {
+        console.error(err);
+        const errMsg = err.response?.data?.message || "Ocurrió un error al actualizar tu contraseña.";
+        showError("Error", errMsg);
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     if (!name.trim() || !email.trim()) {
       return showError("Datos requeridos", "El nombre y el correo electrónico son obligatorios.");
     }
@@ -243,9 +272,25 @@ export default function ProfilePage() {
 
         <div className="card-header-split" style={{ marginBottom: "1.25rem" }}>
           <h2 className="title_card" style={{ margin: 0, fontSize: "1.15rem", display: "flex", alignItems: "center", gap: "0.5rem" }}>
-            <FiUser style={{ color: "var(--primary)" }} /> Datos Personales & Accesos
+            <FiUser style={{ color: "var(--primary)" }} /> {isRecepcionista ? "Seguridad & Contraseña" : "Datos Personales & Accesos"}
           </h2>
         </div>
+        {isRecepcionista && (
+          <div style={{
+            background: "rgba(99, 102, 241, 0.08)",
+            border: "1px solid rgba(99, 102, 241, 0.2)",
+            borderRadius: "10px",
+            padding: "0.75rem 1rem",
+            marginBottom: "1.25rem",
+            fontSize: "0.83rem",
+            color: "var(--text-muted)",
+            display: "flex",
+            alignItems: "center",
+            gap: "8px"
+          }}>
+            <span>🔒</span> Tus datos de perfil son administrados por la clínica. Desde aquí puedes actualizar tu contraseña de acceso.
+          </div>
+        )}
         <hr style={{ marginBottom: "1.5rem", border: "0", borderTop: "1px solid rgba(255,255,255,0.08)" }} />
 
         <form className="form" onSubmit={handleSaveProfile} style={{ display: "flex", flexDirection: "column", gap: "1.25rem" }}>
@@ -262,7 +307,9 @@ export default function ProfilePage() {
               onChange={(e) => setName(e.target.value)}
               placeholder="Ingresa tu nombre"
               required
-              disabled={saving}
+              disabled={saving || isRecepcionista}
+              readOnly={isRecepcionista}
+              style={isRecepcionista ? { background: "rgba(0, 0, 0, 0.03)", border: "1px solid var(--border-light)", cursor: "not-allowed", color: "var(--text-muted)", fontWeight: "600" } : {}}
             />
           </div>
 
@@ -277,8 +324,9 @@ export default function ProfilePage() {
                 className="input"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                disabled={saving}
-                readOnly={false}
+                disabled={saving || isRecepcionista}
+                readOnly={isRecepcionista}
+                style={isRecepcionista ? { background: "rgba(0, 0, 0, 0.03)", border: "1px solid var(--border-light)", cursor: "not-allowed", color: "var(--text-muted)", fontWeight: "600" } : {}}
                 placeholder="Ingresa tu correo electrónico"
                 required
               />
@@ -377,47 +425,51 @@ export default function ProfilePage() {
 
           <hr style={{ margin: "0.4rem 0", border: "0", borderTop: "1px solid rgba(255,255,255,0.08)" }} />
 
-          {/* Firma Profesional Pregrabada */}
-          <div className="col" style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
-            <label className="form-label" style={{ display: "flex", alignItems: "center", gap: "0.4rem", margin: 0, fontWeight: "700", color: "var(--primary)" }}>
-              <FiEdit3 size={15} /> Firma Profesional Médica
-            </label>
+          {!isRecepcionista && (
+            <>
+              {/* Firma Profesional Pregrabada */}
+              <div className="col" style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+                <label className="form-label" style={{ display: "flex", alignItems: "center", gap: "0.4rem", margin: 0, fontWeight: "700", color: "var(--primary)" }}>
+                  <FiEdit3 size={15} /> Firma Profesional Médica
+                </label>
 
-            <div className="canvas-wrapper" style={{ position: "relative", background: "#ffffff", border: "1px dashed rgba(139, 92, 246, 0.25)", borderRadius: "10px", overflow: "hidden", height: "140px", width: "100%" }}>
-              <canvas
-                ref={canvasRef}
-                width={480}
-                height={140}
-                style={{ width: "100%", height: "100%", cursor: "crosshair", touchAction: "none" }}
-                onMouseDown={startDrawing}
-                onMouseMove={draw}
-                onMouseUp={stopDrawing}
-                onMouseLeave={stopDrawing}
-                onTouchStart={startDrawing}
-                onTouchMove={draw}
-                onTouchEnd={stopDrawing}
-              />
-              <button
-                type="button"
-                onClick={clearCanvas}
-                style={{
-                  position: "absolute",
-                  bottom: "8px",
-                  right: "8px",
-                  background: "rgba(239, 68, 68, 0.1)",
-                  color: "var(--danger)",
-                  border: "none",
-                  borderRadius: "6px",
-                  padding: "4px 10px",
-                  fontSize: "0.725rem",
-                  fontWeight: "700",
-                  cursor: "pointer"
-                }}
-              >
-                Limpiar Firma
-              </button>
-            </div>
-          </div>
+                <div className="canvas-wrapper" style={{ position: "relative", background: "#ffffff", border: "1px dashed rgba(139, 92, 246, 0.25)", borderRadius: "10px", overflow: "hidden", height: "140px", width: "100%" }}>
+                  <canvas
+                    ref={canvasRef}
+                    width={480}
+                    height={140}
+                    style={{ width: "100%", height: "100%", cursor: "crosshair", touchAction: "none" }}
+                    onMouseDown={startDrawing}
+                    onMouseMove={draw}
+                    onMouseUp={stopDrawing}
+                    onMouseLeave={stopDrawing}
+                    onTouchStart={startDrawing}
+                    onTouchMove={draw}
+                    onTouchEnd={stopDrawing}
+                  />
+                  <button
+                    type="button"
+                    onClick={clearCanvas}
+                    style={{
+                      position: "absolute",
+                      bottom: "8px",
+                      right: "8px",
+                      background: "rgba(239, 68, 68, 0.1)",
+                      color: "var(--danger)",
+                      border: "none",
+                      borderRadius: "6px",
+                      padding: "4px 10px",
+                      fontSize: "0.725rem",
+                      fontWeight: "700",
+                      cursor: "pointer"
+                    }}
+                  >
+                    Limpiar Firma
+                  </button>
+                </div>
+              </div>
+            </>
+          )}
 
           <button
             type="submit"
@@ -425,7 +477,7 @@ export default function ProfilePage() {
             style={{ marginTop: "0.75rem", display: "flex", justifyContent: "center", alignItems: "center", gap: "0.5rem", height: "45px" }}
             disabled={saving}
           >
-            <FiSave size={16} /> {saving ? "Guardando..." : "Guardar Cambios de Perfil"}
+            <FiSave size={16} /> {saving ? "Guardando..." : (isRecepcionista ? "Actualizar Contraseña" : "Guardar Cambios de Perfil")}
           </button>
 
         </form>

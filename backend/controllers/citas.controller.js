@@ -1,5 +1,6 @@
 import Cita from "../models/cita.model.js";
 import Paciente from "../models/pacientes.model.js";
+import SuscripcionPaciente from "../models/suscripcion-paciente.model.js";
 import crypto from "crypto";
 import Notification from "../models/notification.model.js";
 
@@ -138,9 +139,11 @@ export const crearCita = async (req, res) => {
 
     // Crear notificación para el especialista
     try {
+      const fechaFmt = String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+      const areaLabel = (area === "fisioterapia" || area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
       await Notification.create({
         title: "Nueva Cita Agendada (Pública)",
-        description: `El paciente ${nombres} ${apellidoPaterno} agendó una cita de ${area} para el ${String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1")} a las ${horaCita}.`,
+        description: `Cita de ${areaLabel} para ${nombres} ${apellidoPaterno || ""} agendada para el ${fechaFmt} a las ${horaCita}. Agendada por: Paciente (Portal Web).`,
         area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: nuevaCita._id,
@@ -204,9 +207,15 @@ export const crearCitaManual = async (req, res) => {
 
     // Crear notificación para el especialista
     try {
+      const fechaFmt = String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+      const areaLabel = (area === "fisioterapia" || area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+      const creadorNombre = req.user?.name || req.user?.nombre || "Personal de Clínica";
+      const creadorRol = req.user?.role === "recepcionista" ? "Recepción" : (req.user?.role || "Personal");
+      const agendadaPor = `${creadorNombre} (${creadorRol})`;
+
       await Notification.create({
-        title: "Nueva Cita Registrada (Manual)",
-        description: `Cita manual para ${paciente.nombres} ${paternal} agendada para el ${String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1")} a las ${horaCita}.`,
+        title: "Nueva Cita Agendada",
+        description: `Cita de ${areaLabel} para ${paciente.nombres} ${paternal} agendada para el ${fechaFmt} a las ${horaCita}. Agendada por: ${agendadaPor}.`,
         area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: nuevaCita._id,
@@ -234,7 +243,7 @@ export const obtenerCitas = async (req, res) => {
   try {
     const { area } = req.query;
     let filtro = { clientId: req.user.clientId };
-    if (area) {
+    if (area && area !== "todas" && area !== "recepcionista" && area !== "recepcion") {
       const areasABuscar = [area];
       if (area === "fisioterapia" || area === "fisioterapeuta") {
         areasABuscar.push("fisioterapia", "fisioterapeuta");
@@ -287,6 +296,11 @@ export const obtenerCitasPorRol = async (req, res) => {
     const { rol } = req.params;
     if (!rol) {
       return res.status(400).json({ message: "Debe especificar un rol o área" });
+    }
+
+    if (rol === "recepcionista" || rol === "recepcion" || rol === "todas" || rol === "general") {
+      const citas = await Cita.find({ clientId: req.user.clientId }).sort({ fechaCita: 1 });
+      return res.json(citas);
     }
 
     const areasABuscar = [rol];
@@ -377,9 +391,23 @@ export const ObtenerDetallesPaciente = async (req, res) => {
     const historial = await Cita.find({ identificadorPaciente: id, clientId: req.user.clientId })
       .sort({ fechaCitaStr: 1, horaCita: 1 });
 
+    let suscripcion = await SuscripcionPaciente.findOne({
+      identificadorPaciente: id,
+      clientId: req.user.clientId,
+      estado: "activo"
+    }).sort({ createdAt: -1 }).lean();
+
+    if (!suscripcion) {
+      suscripcion = await SuscripcionPaciente.findOne({
+        identificadorPaciente: id,
+        clientId: req.user.clientId
+      }).sort({ createdAt: -1 }).lean();
+    }
+
     return res.status(200).json({
       total: historial.length,
-      historial
+      historial,
+      suscripcion: suscripcion || null
     });
 
   } catch (err) {
@@ -399,6 +427,9 @@ export const actualizarEstadoCita = async (req, res) => {
     }
     if (estado === "Cancelado") {
       const hoursRemaining = getHoursUntilAppointment(citaExistente.fechaCitaStr, citaExistente.horaCita);
+      if (hoursRemaining <= 0) {
+        return res.status(400).json({ message: "No se pueden cancelar ni modificar citas pasadas." });
+      }
       if (hoursRemaining < 24 && !forzar) {
         return res.status(400).json({
           code: "LESS_THAN_24H",
@@ -419,8 +450,32 @@ export const actualizarEstadoCita = async (req, res) => {
         citaExistente.adeudoHorasAnticipacion = Math.max(0, Math.round(hoursRemaining * 10) / 10);
         citaExistente.fechaPagoAdeudo = null;
       }
+      const canceladorNombre = req.user?.name || req.user?.nombre || "Personal de Clínica";
+      const canceladorRol = req.user?.role === "recepcionista" ? "Recepción" : (req.user?.role || "Personal");
+      const canceladoPorDetalle = `${canceladorNombre} (${canceladorRol})`;
+      citaExistente.canceladoPor = canceladoPor || canceladoPorDetalle;
+
       await citaExistente.save();
       await Notification.deleteMany({ citaId: citaExistente._id, clientId: req.user.clientId });
+
+      try {
+        const fechaFormateada = String(citaExistente.fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+        const pacienteNombre = `${citaExistente.nombres} ${citaExistente.apellidoPaterno || ""}`.trim();
+        const areaLabel = (citaExistente.area === "fisioterapia" || citaExistente.area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+
+        await Notification.create({
+          title: "Cita Cancelada",
+          description: `Cita de ${areaLabel} para ${pacienteNombre} (${fechaFormateada} a las ${citaExistente.horaCita}) ha sido cancelada. Cancelada por: ${canceladoPorDetalle}. Motivo: ${citaExistente.motivoCancelacion}.`,
+          area: citaExistente.area === "fisioterapia" || citaExistente.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
+          type: "cancelled_appointment",
+          citaId: citaExistente._id,
+          identificadorPaciente: citaExistente.identificadorPaciente,
+          clientId: req.user.clientId
+        });
+      } catch (errNotif) {
+        console.error("Error al crear notificación de cancelación:", errNotif);
+      }
+
       return res.json({ message: "Cita cancelada correctamente", cita: citaExistente });
     }
     
@@ -458,8 +513,11 @@ export const actualizarCita = async (req, res) => {
     if (!citaExistente) {
       return res.status(404).json({ message: "Cita no encontrada" });
     }
+    const hoursRemaining = getHoursUntilAppointment(citaExistente.fechaCitaStr, citaExistente.horaCita);
+    if (hoursRemaining <= 0) {
+      return res.status(400).json({ message: "No se pueden modificar ni reprogramar citas pasadas." });
+    }
     if (citaExistente.estado !== "Cancelado") {
-      const hoursRemaining = getHoursUntilAppointment(citaExistente.fechaCitaStr, citaExistente.horaCita);
       if (hoursRemaining < 24) {
         return res.status(400).json({
           code: "LESS_THAN_24H",
@@ -502,6 +560,27 @@ export const actualizarCita = async (req, res) => {
 
     await Notification.deleteMany({ citaId: citaActualizada._id, clientId: req.user.clientId });
 
+    try {
+      const reprogramadorNombre = req.user?.name || req.user?.nombre || "Personal de Clínica";
+      const reprogramadorRol = req.user?.role === "recepcionista" ? "Recepción" : (req.user?.role || "Personal");
+      const reprogramadoPor = `${reprogramadorNombre} (${reprogramadorRol})`;
+      const fechaFmt = String(citaActualizada.fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+      const areaLabel = (citaActualizada.area === "fisioterapia" || citaActualizada.area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+      const pacienteNombre = `${citaActualizada.nombres} ${citaActualizada.apellidoPaterno || ""}`.trim();
+
+      await Notification.create({
+        title: "Cita Reprogramada",
+        description: `Cita de ${areaLabel} para ${pacienteNombre} reprogramada para el ${fechaFmt} a las ${citaActualizada.horaCita}. Reprogramada por: ${reprogramadoPor}.`,
+        area: citaActualizada.area === "fisioterapia" || citaActualizada.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
+        type: "new_appointment",
+        citaId: citaActualizada._id,
+        identificadorPaciente: citaActualizada.identificadorPaciente,
+        clientId: req.user.clientId
+      });
+    } catch (eReprog) {
+      console.error("Error al crear notificación de reprogramación:", eReprog);
+    }
+
     res.json({ message: "Cita reprogramada correctamente", cita: citaActualizada });
   } catch (err) {
     console.error("Error al actualizar cita:", err);
@@ -512,9 +591,17 @@ export const actualizarCita = async (req, res) => {
 export const crearCitaManualCompleta = async (req, res) => {
   console.log("- Crear cita manual completa...");
   try {
-    let { identificadorPaciente, nombres, apellidoPaterno, apellidoMaterno, edad, telefono, email, fechaCitaStr, horaCita, area, especialistaId, especialistaNombre } = req.body;
+    let { identificadorPaciente, nombres, apellidoPaterno, apellidoMaterno, edad, telefono, email, fechaCitaStr, horaCita, area, especialistaId, especialistaNombre, citasProgramadas } = req.body;
 
-    if (!fechaCitaStr || !horaCita || !area) {
+    // Determinar la lista de citas a programar (soporta múltiples fechas o una sola)
+    let listaCitas = [];
+    if (Array.isArray(citasProgramadas) && citasProgramadas.length > 0) {
+      listaCitas = citasProgramadas.filter(c => c && c.fechaCitaStr && c.horaCita);
+    } else if (fechaCitaStr && horaCita) {
+      listaCitas = [{ fechaCitaStr, horaCita }];
+    }
+
+    if (listaCitas.length === 0 || !area) {
       return res.status(400).json({ message: "La fecha, hora y área de la cita son obligatorios" });
     }
 
@@ -616,29 +703,63 @@ export const crearCitaManualCompleta = async (req, res) => {
       email = pacienteExiste.email;
     }
 
-    // 3. Crear la cita
-    const fechaCita = new Date(fechaCitaStr);
-    const nuevaCita = new Cita({
-      nombres,
-      apellidoPaterno,
-      apellidoMaterno: apellidoMaterno || "",
-      edad: edad || 0,
-      telefono,
-      email: email || "",
-      fechaCita,
-      fechaCitaStr,
-      horaCita,
-      area,
-      identificadorPaciente,
-      esNuevoPaciente,
-      clientId: req.user.clientId
-    });
+    // 3. Crear la(s) cita(s) programada(s)
+    const nuevasCitas = [];
+    for (const item of listaCitas) {
+      const fechaCita = new Date(item.fechaCitaStr);
+      const nuevaCita = new Cita({
+        nombres,
+        apellidoPaterno,
+        apellidoMaterno: apellidoMaterno || "",
+        edad: edad || 0,
+        telefono,
+        email: email || "",
+        fechaCita,
+        fechaCitaStr: item.fechaCitaStr,
+        horaCita: item.horaCita,
+        area,
+        especialistaId,
+        especialistaNombre,
+        identificadorPaciente,
+        esNuevoPaciente,
+        clientId: req.user.clientId
+      });
 
-    await nuevaCita.save();
+      await nuevaCita.save();
+      nuevasCitas.push(nuevaCita);
+    }
+
+    try {
+      const creadorNombre = req.user?.name || req.user?.nombre || "Personal de Clínica";
+      const creadorRol = req.user?.role === "recepcionista" ? "Recepción" : (req.user?.role || "Personal");
+      const agendadaPor = `${creadorNombre} (${creadorRol})`;
+      const areaLabel = (area === "fisioterapia" || area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+
+      for (const citaCreada of nuevasCitas) {
+        const fechaFmt = String(citaCreada.fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+        await Notification.create({
+          title: "Nueva Cita Agendada",
+          description: `Cita de ${areaLabel} para ${nombres} ${apellidoPaterno || ""} agendada para el ${fechaFmt} a las ${citaCreada.horaCita}. Agendada por: ${agendadaPor}.`,
+          area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
+          type: "new_appointment",
+          citaId: citaCreada._id,
+          identificadorPaciente: citaCreada.identificadorPaciente,
+          clientId: req.user.clientId
+        });
+      }
+    } catch (eNotif) {
+      console.error("Error al crear notificaciones en crearCitaManualCompleta:", eNotif);
+    }
+
+    const mensajeExito = nuevasCitas.length > 1
+      ? `Se agendaron ${nuevasCitas.length} citas con éxito para ${nombres}.`
+      : (esNuevoPaciente ? "Cita y expediente creados correctamente" : "Cita creada para paciente existente");
 
     res.status(201).json({
-      message: esNuevoPaciente ? "Cita y expediente creados correctamente" : "Cita creada para paciente existente",
-      cita: nuevaCita,
+      message: mensajeExito,
+      citas: nuevasCitas,
+      cita: nuevasCitas[0],
+      totalCitas: nuevasCitas.length,
       pacienteNuevo: esNuevoPaciente,
       datosIncompletos: !tieneDatosRelevantes
     });
@@ -711,11 +832,14 @@ export const cancelarCitaPublica = async (req, res) => {
 
     try {
       const fechaFormateada = String(cita.fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+      const areaLabel = (cita.area === "fisioterapia" || cita.area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+      const pacienteNombre = `${cita.nombres} ${cita.apellidoPaterno || ""}`.trim();
+
       await Notification.create({
         title: "Cita Cancelada por Paciente",
-        description: `El paciente ${cita.nombres} ${cita.apellidoPaterno} canceló su cita del ${fechaFormateada} a las ${cita.horaCita}. Motivo: ${cita.motivoCancelacion}`,
+        description: `Cita de ${areaLabel} para ${pacienteNombre} (${fechaFormateada} a las ${cita.horaCita}) cancelada. Cancelada por: Paciente (Portal Web). Motivo: ${cita.motivoCancelacion}.`,
         area: cita.area === "fisioterapia" || cita.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
-        type: "info",
+        type: "cancelled_appointment",
         citaId: cita._id,
         identificadorPaciente: cita.identificadorPaciente,
         clientId
@@ -773,9 +897,12 @@ export const reagendarCitaPublica = async (req, res) => {
 
     try {
       const fechaNuevaFmt = String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+      const areaLabel = (cita.area === "fisioterapia" || cita.area === "fisioterapeuta") ? "Fisioterapia" : "Nutrición";
+      const pacienteNombre = `${cita.nombres} ${cita.apellidoPaterno || ""}`.trim();
+
       await Notification.create({
         title: "Cita Reprogramada (Pública)",
-        description: `El paciente ${cita.nombres} ${cita.apellidoPaterno} reprogramó su cita para el ${fechaNuevaFmt} a las ${horaCita}.`,
+        description: `Cita de ${areaLabel} para ${pacienteNombre} reprogramada para el ${fechaNuevaFmt} a las ${horaCita}. Reprogramada por: Paciente (Portal Web).`,
         area: cita.area === "fisioterapia" || cita.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: cita._id,
