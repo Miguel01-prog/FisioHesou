@@ -7,7 +7,7 @@ import { FaExclamationTriangle } from "react-icons/fa";
 import LoadingSpinner from "./LoadingSpinner.jsx";
 import { getUsuarioRol, isHourPassed } from "../../utils/utils.js";
 
-export default function ModalAgendarManual({ selectedDateInitial, onClose, onSaveSuccess }) {
+export default function ModalAgendarManual({ selectedDateInitial, initialArea, onClose, onSaveSuccess }) {
   // Selector de Modo: 'registrado' (paciente existente) | 'nuevo' (escribir nombre/datos manualmente)
   const [modo, setModo] = useState("registrado");
 
@@ -38,7 +38,7 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
 
   // Si es superadmin o administrador, dejamos elegir área. Si es especialista, lo tomamos de su sesión
   const esEspecialista = userRole === "fisioterapeuta" || userRole === "nutriologa";
-  const [area, setArea] = useState(esEspecialista ? defaultArea : "fisioterapia");
+  const [area, setArea] = useState(esEspecialista ? defaultArea : (initialArea || "fisioterapia"));
 
   const [selectedHour, setSelectedHour] = useState(null);
   const [fechaActual, setFechaActual] = useState(selectedDateInitial || new Date().toISOString().split("T")[0]);
@@ -52,8 +52,7 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
 
   const allHours = [
     "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00",
-    "20:00", "21:00", "22:00"
+    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"
   ];
 
   const formatDateDDMMYYYY = (isoDate) => {
@@ -677,7 +676,7 @@ export default function ModalAgendarManual({ selectedDateInitial, onClose, onSav
                   outline: "none"
                 }}
               >
-                <option value="fisioterapeuta">Fisioterapia</option>
+                <option value="fisioterapia">Fisioterapia</option>
                 <option value="nutriologa">Nutrición</option>
               </select>
             </div>

@@ -112,20 +112,38 @@ export const obtenerBloqueos = async (req, res) => {
     areasABuscar.push("fisioterapia", "fisioterapeuta");
   } else if (area === "nutriologa" || area === "nutricion" || area === "nutriología") {
     areasABuscar.push("nutriologa", "nutricion", "nutriología");
+  } else if (area === "todas" || area === "all" || area === "recepcionista" || area === "recepcion") {
+    areasABuscar.push("fisioterapia", "fisioterapeuta", "nutriologa", "nutricion", "nutriología");
   }
 
   try {
-    // 1️⃣ Bloqueos manuales (admin)
+    // 1️⃣ Bloqueos manuales (admin) - fusionar si existen múltiples registros/alias para el mismo día
     const bloqueos = await Horarios.find({ area: { $in: areasABuscar }, clientId });
     const blockedHoursAdmin = {};
     const blockedNotesAdmin = {};
-    const blockedDatesAdmin = [];
+    const blockedDatesAdminSet = new Set();
 
     bloqueos.forEach((b) => {
-      blockedHoursAdmin[b.fechaStr] = b.blockedHours || [];
-      blockedNotesAdmin[b.fechaStr] = b.note || "";
-      blockedDatesAdmin.push(b.fechaStr);
+      if (!b.fechaStr) return;
+      const existingHours = blockedHoursAdmin[b.fechaStr] || [];
+      const mergedHours = [...new Set([...existingHours, ...(b.blockedHours || [])])];
+      blockedHoursAdmin[b.fechaStr] = mergedHours;
+
+      const noteStr = (b.note || "").trim();
+      if (noteStr) {
+        if (!blockedNotesAdmin[b.fechaStr]) {
+          blockedNotesAdmin[b.fechaStr] = noteStr;
+        } else if (!blockedNotesAdmin[b.fechaStr].includes(noteStr)) {
+          blockedNotesAdmin[b.fechaStr] = `${blockedNotesAdmin[b.fechaStr]} / ${noteStr}`;
+        }
+      } else if (blockedNotesAdmin[b.fechaStr] === undefined) {
+        blockedNotesAdmin[b.fechaStr] = "";
+      }
+
+      blockedDatesAdminSet.add(b.fechaStr);
     });
+
+    const blockedDatesAdmin = Array.from(blockedDatesAdminSet);
 
     // 2️⃣ Bloqueos por citas de pacientes (excluyendo canceladas y citas pasadas)
     const citas = await Cita.find({ 

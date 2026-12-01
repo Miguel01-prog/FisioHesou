@@ -95,12 +95,48 @@ const VistaHistorial = () => {
 
   const [itemsAntFam, setItemsAntFam] = useState([]);
   const [itemsAntMed, setItemsAntMed] = useState([]);
+  const [itemsAntEje, setItemsAntEje] = useState([]);
 
   // Variables auxiliares para agregar nuevos antecedentes en modo edición
   const [nuevoFamId, setNuevoFamId] = useState("");
   const [nuevoFamYear, setNuevoFamYear] = useState("");
   const [nuevoMedId, setNuevoMedId] = useState("");
   const [nuevoMedYear, setNuevoMedYear] = useState("");
+  const [nuevoEjeId, setNuevoEjeId] = useState("");
+  const [nuevoEjeFreq, setNuevoEjeFreq] = useState("");
+
+  const DEFAULT_ACTIVIDADES_FISICAS = [
+    "Aqua gym", "Artes marciales", "Atletismo", "Baile", "Basquetbol",
+    "Béisbol", "Boxeo", "Calistenia", "Caminata", "Ciclismo", "Crossfit",
+    "Fútbol", "Gimnasia", "Gimnasio", "Jardinería", "Montañismo", "Natación",
+    "Pilates", "Running (carreras)", "Senderismo", "Spinning", "Tenis",
+    "Triatlón", "Voleibol", "Yoga", "Zumba"
+  ];
+  const OPCIONES_FRECUENCIA_SEMANAL = [1, 2, 3, 4, 5, 6, 7];
+  const ZONAS_DOLOR = [
+    "Cervical",
+    "Dorsal",
+    "Lumbar",
+    "Hombro Izquierdo",
+    "Hombro Derecho",
+    "Codo Izquierdo",
+    "Codo Derecho",
+    "Muñeca Izquierda",
+    "Muñeca Derecha",
+    "Cadera Izquierda",
+    "Cadera Derecha",
+    "Rodilla Izquierda",
+    "Rodilla Derecha",
+    "Tobillo Izquierdo",
+    "Tobillo Derecho",
+    "Cabeza",
+    "Pecho",
+    "Abdomen"
+  ];
+  const [nuevaZonaOtra, setNuevaZonaOtra] = useState("");
+  const opcionesEjercicios = itemsAntEje.length > 0
+    ? itemsAntEje
+    : DEFAULT_ACTIVIDADES_FISICAS.map((nombre) => ({ _id: nombre, valor: nombre }));
 
   // Variables auxiliares para agregar zonas de dolor
   const [nuevaZona, setNuevaZona] = useState("");
@@ -157,6 +193,31 @@ const VistaHistorial = () => {
     return year ? `${label} (${year})` : label;
   };
 
+  const getValorAntEje = (id) => {
+    if (!id) return "";
+    let idStr = "";
+    let freq = "";
+    if (typeof id === "string") {
+      if (id.includes("|")) {
+        const parts = id.split("|");
+        idStr = parts[0];
+        freq = parts[1];
+      } else {
+        idStr = id;
+      }
+    } else if (typeof id === "object") {
+      idStr = id._id ? id._id.toString() : id.toString();
+    }
+
+    const found = itemsAntEje.find(item => {
+      if (!item || !item._id) return false;
+      return item._id.toString() === idStr;
+    });
+
+    const label = found ? found.valor : (typeof id === "object" && id.valor ? id.valor : idStr);
+    return freq ? `${label} • ${freq}` : label;
+  };
+
   useEffect(() => {
     const fetchHistorialAndConfig = async () => {
       try {
@@ -173,6 +234,13 @@ const VistaHistorial = () => {
           setItemsAntMed(resMed.data.items || []);
         } catch (err) {
           console.error("Error cargando antecedentes médicos", err);
+        }
+
+        try {
+          const resEje = await api.get("/configuracion/item/AntEje");
+          setItemsAntEje(resEje.data.items || []);
+        } catch (err) {
+          console.error("Error cargando ejercicios", err);
         }
 
         // Cargar el historial clínico
@@ -399,20 +467,45 @@ const VistaHistorial = () => {
     setFormData({ ...formData, antecedentesMedicos: actuales.filter((_, i) => i !== idxToRemove) });
   };
 
+  // Manejadores para hábitos de ejercicio (máx. 3 actividades con frecuencia)
+  const handleAddAntEje = () => {
+    if (!nuevoEjeId || !nuevoEjeFreq) return;
+    const actuales = Array.isArray(formData.habitosDeEjercicio) ? formData.habitosDeEjercicio.filter(Boolean) : [];
+    if (actuales.length >= 3) {
+      showError("Límite alcanzado", "Solo puedes registrar hasta 3 actividades físicas.");
+      return;
+    }
+    if (actuales.some((item) => (typeof item === "string" ? item.split("|")[0] : item) === nuevoEjeId)) {
+      showError("Actividad duplicada", "Esta actividad ya fue agregada.");
+      return;
+    }
+    const tag = `${nuevoEjeId}|${nuevoEjeFreq}`;
+    setFormData({ ...formData, habitosDeEjercicio: [...actuales, tag] });
+    setNuevoEjeId("");
+    setNuevoEjeFreq("");
+  };
+
+  const handleRemoveAntEje = (idxToRemove) => {
+    const actuales = Array.isArray(formData.habitosDeEjercicio) ? [...formData.habitosDeEjercicio] : [];
+    setFormData({ ...formData, habitosDeEjercicio: actuales.filter((_, i) => i !== idxToRemove) });
+  };
+
   // Manejadores para zonas de dolor
   const handleAddDolorZona = () => {
-    if (!nuevaZona.trim()) {
-      showError("Campo requerido", "Por favor ingresa la zona de dolor.");
+    const zonaFinal = nuevaZona === "otra" ? nuevaZonaOtra : nuevaZona;
+    if (!zonaFinal.trim()) {
+      showError("Campo requerido", "Por favor selecciona o ingresa la zona de dolor.");
       return;
     }
     const currentZones = Array.isArray(formData.dolorZonas) ? [...formData.dolorZonas] : [];
     const newEntry = {
-      zona: nuevaZona.trim(),
+      zona: zonaFinal.trim(),
       eva: Number(nuevaZonaEva) || 0,
       comentario: nuevaZonaComentario.trim()
     };
     setFormData({ ...formData, dolorZonas: [...currentZones, newEntry] });
     setNuevaZona("");
+    setNuevaZonaOtra("");
     setNuevaZonaEva("5");
     setNuevaZonaComentario("");
   };
@@ -1062,9 +1155,18 @@ const VistaHistorial = () => {
                         <select
                           className="input"
                           value={antecedentesNoPatologicos.actividadFisica || ""}
-                          onChange={(e) => setAntecedentesNoPatologicos({ ...antecedentesNoPatologicos, actividadFisica: e.target.value })}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setAntecedentesNoPatologicos({ ...antecedentesNoPatologicos, actividadFisica: val });
+                            if (!val || val === "ninguno") {
+                              setFormData({ ...formData, habitosDeEjercicio: [] });
+                              setNuevoEjeId("");
+                              setNuevoEjeFreq("");
+                            }
+                          }}
                         >
                           <option value="">Sin especificar</option>
+                          <option value="ninguno">Ninguno</option>
                           <option value="ligera">Ligera</option>
                           <option value="moderada">Moderada</option>
                           <option value="fuerte">Fuerte</option>
@@ -1074,13 +1176,133 @@ const VistaHistorial = () => {
                           type="text"
                           className="input"
                           value={
-                            { ligera: "Ligera", moderada: "Moderada", fuerte: "Fuerte" }[antecedentesNoPatologicos.actividadFisica] ||
+                            { ninguno: "Ninguno", ligera: "Ligera", moderada: "Moderada", fuerte: "Fuerte" }[antecedentesNoPatologicos.actividadFisica] ||
                             antecedentesNoPatologicos.actividadFisica || "Sin especificar"
                           }
                           disabled
                         />
                       )}
                     </div>
+                    {antecedentesNoPatologicos.actividadFisica && antecedentesNoPatologicos.actividadFisica !== "ninguno" && (() => {
+                      const actividadesActuales = Array.isArray(formData.habitosDeEjercicio)
+                        ? formData.habitosDeEjercicio.filter(Boolean)
+                        : [];
+                      const limiteAlcanzado = actividadesActuales.length >= 3;
+                      const puedeAgregar = !limiteAlcanzado && Boolean(nuevoEjeId) && Boolean(nuevoEjeFreq);
+
+                      return (
+                        <div className="col col-span-2 fade-in-up">
+                          {!isEditing && (
+                            <label className="form-label">Tipo de actividad y frecuencia</label>
+                          )}
+
+                          {isEditing && (
+                            <>
+                              <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap", alignItems: "flex-end" }}>
+                                <div style={{ flex: "2 1 180px", minWidth: "150px", display: "flex", flexDirection: "column" }}>
+                                  <label className="form-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                    <span>Tipo de actividad</span>
+                                    <span style={{ fontSize: "0.73rem", fontWeight: 700, color: limiteAlcanzado ? "#d97706" : "var(--primary)" }}>
+                                      {actividadesActuales.length}/3
+                                    </span>
+                                  </label>
+                                  <select
+                                    className="input"
+                                    value={nuevoEjeId}
+                                    onChange={(e) => setNuevoEjeId(e.target.value)}
+                                    disabled={limiteAlcanzado}
+                                  >
+                                    <option value="">Seleccione...</option>
+                                    {opcionesEjercicios.map((item) => (
+                                      <option key={item._id} value={item._id}>{item.valor}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <div style={{ flex: "1.2 1 140px", minWidth: "130px", display: "flex", flexDirection: "column" }}>
+                                  <label className="form-label">Frecuencia</label>
+                                  <select
+                                    className="input"
+                                    value={nuevoEjeFreq}
+                                    onChange={(e) => setNuevoEjeFreq(e.target.value)}
+                                    disabled={limiteAlcanzado}
+                                  >
+                                    <option value="">Seleccione...</option>
+                                    {OPCIONES_FRECUENCIA_SEMANAL.map((dias) => (
+                                      <option key={dias} value={`${dias} ${dias === 1 ? "día" : "días"}/semana`}>
+                                        {dias} {dias === 1 ? "día" : "días"} de la semana
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={handleAddAntEje}
+                                  disabled={!puedeAgregar}
+                                  style={{
+                                    background: "var(--primary)",
+                                    color: "#fff",
+                                    border: "none",
+                                    borderRadius: "8px",
+                                    padding: "0 14px",
+                                    height: "40px",
+                                    cursor: puedeAgregar ? "pointer" : "not-allowed",
+                                    opacity: puedeAgregar ? 1 : 0.45,
+                                    display: "inline-flex",
+                                    alignItems: "center",
+                                    gap: "5px",
+                                    fontSize: "0.85rem",
+                                    fontWeight: "600",
+                                    flexShrink: 0
+                                  }}
+                                  title={limiteAlcanzado ? "Máximo 3 actividades permitidas" : "Agregar actividad"}
+                                >
+                                  <FaPlus size={11} /> Añadir
+                                </button>
+                              </div>
+                              {limiteAlcanzado && (
+                                <span style={{ display: "block", fontSize: "0.74rem", color: "#d97706", marginTop: "0.35rem", fontWeight: 600 }}>
+                                  Has alcanzado el máximo de 3 actividades. Elimina una para agregar otra.
+                                </span>
+                              )}
+                            </>
+                          )}
+
+                          <div
+                            className="selected-tags-container"
+                            style={{ marginTop: isEditing ? "0.55rem" : "0.25rem", display: "flex", flexWrap: "wrap", gap: "0.45rem" }}
+                          >
+                            {actividadesActuales.length > 0 ? (
+                              actividadesActuales.map((id, index) => (
+                                <span key={index} className="glass-tag" style={{ display: "inline-flex", alignItems: "center", gap: "6px", fontSize: "0.8rem" }}>
+                                  {getValorAntEje(id)}
+                                  {isEditing && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoveAntEje(index)}
+                                      style={{
+                                        background: "none",
+                                        border: "none",
+                                        color: "var(--danger)",
+                                        cursor: "pointer",
+                                        padding: 0,
+                                        marginLeft: "2px",
+                                        display: "flex",
+                                        alignItems: "center"
+                                      }}
+                                      title="Eliminar"
+                                    >
+                                      <FaTimes size={10} />
+                                    </button>
+                                  )}
+                                </span>
+                              ))
+                            ) : (
+                              <span style={{ fontStyle: "italic", color: "var(--text-muted)", fontSize: "0.85rem" }}>Sin especificar</span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })()}
                     <div className="col">
                       <label className="form-label">Alimentación</label>
                       {isEditing ? (
@@ -1265,6 +1487,34 @@ const VistaHistorial = () => {
                     )}
                   </div>
                 </div>
+
+                <div className="clinical-form-section">
+                  <h3 className="clinical-section-title"><FaBullseye style={{ marginRight: "8px" }} /> Objetivos y Expectativas del Paciente</h3>
+                  <div className="clinical-grid-2">
+                    <div className="col">
+                      <label className="form-label">Objetivos del paciente</label>
+                      <textarea
+                        className="textarea"
+                        rows={4}
+                        value={formData.objetivosPaciente || ""}
+                        onChange={(e) => setFormData({ ...formData, objetivosPaciente: e.target.value })}
+                        placeholder={isEditing ? "Describe los objetivos que busca alcanzar el paciente..." : "Sin especificar"}
+                        disabled={!isEditing}
+                      />
+                    </div>
+                    <div className="col">
+                      <label className="form-label">Expectativas del paciente</label>
+                      <textarea
+                        className="textarea"
+                        rows={4}
+                        value={formData.expectativasPaciente || ""}
+                        onChange={(e) => setFormData({ ...formData, expectativasPaciente: e.target.value })}
+                        placeholder={isEditing ? "Describe las expectativas del paciente respecto al tratamiento..." : "Sin especificar"}
+                        disabled={!isEditing}
+                      />
+                    </div>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1433,6 +1683,57 @@ const VistaHistorial = () => {
                     </div>
 
                     <div className="col">
+                      <label className="form-label">Zona de dolor</label>
+                      {isEditing ? (
+                        <>
+                          <select
+                            className="input"
+                            value={
+                              formData.zonaDolor && !ZONAS_DOLOR.includes(formData.zonaDolor) && formData.zonaDolor !== "otra"
+                                ? "otra"
+                                : (formData.zonaDolor || "")
+                            }
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              if (val === "otra") {
+                                setFormData({ ...formData, zonaDolor: "otra", zonaDolorOtra: formData.zonaDolorOtra || "" });
+                              } else {
+                                setFormData({ ...formData, zonaDolor: val, zonaDolorOtra: "" });
+                              }
+                            }}
+                          >
+                            <option value="">-- Seleccionar --</option>
+                            {ZONAS_DOLOR.map((z) => (
+                              <option key={z} value={z}>{z}</option>
+                            ))}
+                            <option value="otra">Otra zona (Especificar)...</option>
+                          </select>
+                          {(formData.zonaDolor === "otra" || (formData.zonaDolor && !ZONAS_DOLOR.includes(formData.zonaDolor))) && (
+                            <input
+                              type="text"
+                              className="input"
+                              value={formData.zonaDolor === "otra" ? (formData.zonaDolorOtra || "") : formData.zonaDolor}
+                              onChange={(e) => setFormData({ ...formData, zonaDolor: "otra", zonaDolorOtra: e.target.value })}
+                              placeholder="Escriba la zona..."
+                              style={{ marginTop: "8px" }}
+                            />
+                          )}
+                        </>
+                      ) : (
+                        <input
+                          type="text"
+                          className="input"
+                          value={
+                            formData.zonaDolor === "otra"
+                              ? (formData.zonaDolorOtra || "Ninguno registrado")
+                              : (formData.zonaDolor || "Ninguno registrado")
+                          }
+                          disabled
+                        />
+                      )}
+                    </div>
+
+                    <div className="col" style={{ gridColumn: "1 / -1" }}>
                       <label className="form-label">Sensación</label>
                       <input
                         type="text"
@@ -1484,14 +1785,30 @@ const VistaHistorial = () => {
                           Añadir nueva zona de dolor:
                         </span>
                         <div className="pain-zone-add-grid">
-                          <input
-                            type="text"
-                            className="input"
-                            placeholder="Zona corporal (Ej. Lumbar)"
-                            value={nuevaZona}
-                            onChange={(e) => setNuevaZona(e.target.value)}
-                            style={{ margin: 0 }}
-                          />
+                          <div style={{ display: "flex", flexDirection: "column", gap: "6px" }}>
+                            <select
+                              className="input"
+                              value={nuevaZona}
+                              onChange={(e) => setNuevaZona(e.target.value)}
+                              style={{ margin: 0 }}
+                            >
+                              <option value="">-- Seleccionar Zona --</option>
+                              {ZONAS_DOLOR.map((z) => (
+                                <option key={z} value={z}>{z}</option>
+                              ))}
+                              <option value="otra">Otra zona (Especificar)...</option>
+                            </select>
+                            {nuevaZona === "otra" && (
+                              <input
+                                type="text"
+                                className="input"
+                                placeholder="Escriba la zona..."
+                                value={nuevaZonaOtra}
+                                onChange={(e) => setNuevaZonaOtra(e.target.value)}
+                                style={{ margin: 0 }}
+                              />
+                            )}
+                          </div>
                           <select
                             className="input"
                             value={nuevaZonaEva}

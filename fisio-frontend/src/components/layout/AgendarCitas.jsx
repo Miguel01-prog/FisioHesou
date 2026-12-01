@@ -39,16 +39,54 @@ import ModalCancelarCita from "./ModalCancelarCita.jsx";
 import CalendarLegend from "./CalendarLegend.jsx";
 import LoadingSpinner from "./LoadingSpinner.jsx";
 
+const HORAS_GCAL = [
+  "08:00", "09:00", "10:00", "11:00", "12:00",
+  "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"
+];
+
+// Helper robusto para comparar horas (ej. "8:00" === "08:00", "8:00 AM" === "08:00")
+const isHourMatch = (list = [], targetHour) => {
+  if (!Array.isArray(list) || !targetHour) return false;
+  const targetClean = targetHour.trim();
+  const targetHourNum = parseInt(targetClean.split(":")[0], 10);
+  const targetMinNum = parseInt(targetClean.split(":")[1] || "0", 10);
+
+  return list.some((h) => {
+    if (!h) return false;
+    const clean = String(h).trim();
+    if (clean === targetClean) return true;
+    const match = clean.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return false;
+    let hNum = parseInt(match[1], 10);
+    const mNum = parseInt(match[2], 10);
+    const upper = clean.toUpperCase();
+    if (upper.includes("PM") && hNum < 12) hNum += 12;
+    if (upper.includes("AM") && hNum === 12) hNum = 0;
+    return hNum === targetHourNum && mNum === targetMinNum;
+  });
+};
+
+const normalizeAreaKey = (areaStr = "") => {
+  const lower = String(areaStr || "").toLowerCase();
+  if (lower.includes("nutri")) return "nutricion";
+  if (lower.includes("fisio")) return "fisioterapia";
+  return "";
+};
+
 export default function AgendaCitas() {
   const { user: authUser } = useAuth();
   const [citas, setCitas] = useState([]);
   const [loadingCitas, setLoadingCitas] = useState(true);
   const [selectedDay, setSelectedDay] = useState(null);
   const [citasDelDia, setCitasDelDia] = useState([]);
-  const [blockedDatesAdmin, setBlockedDatesAdmin] = useState([]);
-  const [blockedHoursAdmin, setBlockedHoursAdmin] = useState({});
-  const [blockedNotesAdmin, setBlockedNotesAdmin] = useState({});
-  const [blockedDatesPaciente, setBlockedDatesPaciente] = useState([]);
+  const [rawBlockedDatesAdmin, setRawBlockedDatesAdmin] = useState([]);
+  const [rawBlockedHoursAdmin, setRawBlockedHoursAdmin] = useState({});
+  const [rawBlockedNotesAdmin, setRawBlockedNotesAdmin] = useState({});
+  const [bloqueosPorArea, setBloqueosPorArea] = useState({
+    fisioterapia: { dates: [], hours: {}, notes: {} },
+    nutricion: { dates: [], hours: {}, notes: {} }
+  });
+  const [areaFiltro, setAreaFiltro] = useState("todas");
   const [showAgendarManualModal, setShowAgendarManualModal] = useState(false);
 
   // Pestaña principal activa: "citas" (calendario programado) | "canceladas" (control de cancelaciones)
@@ -122,6 +160,8 @@ export default function AgendaCitas() {
   const user = authUser || storedUser;
   const rolUsuario = getUsuarioRol(user);
   const rolePath = user?.role || user?.rol || "fisioterapeuta";
+  const isRecepcion = rolePath === "recepcionista" || rolePath === "recepcion";
+  const isMultiArea = !rolUsuario || isRecepcion || rolePath === "administrador" || rolePath === "superadmin";
   const clientId = user?.client?._id || (typeof user?.client === "string" ? user.client : "");
   const hoyStr = toLocalISODate(new Date());
   const navigate = useNavigate();
@@ -129,50 +169,49 @@ export default function AgendaCitas() {
   const fetchCitas = async () => {
     try {
       setLoadingCitas(true);
-      const isRecepcion = user?.role === "recepcionista" || user?.rol === "recepcionista";
-      const endpoint = (rolUsuario && !isRecepcion) ? `/citas?area=${rolUsuario}` : "/citas";
+      const endpoint = (rolUsuario && !isMultiArea) ? `/citas?area=${rolUsuario}` : "/citas";
       const { data } = await api.get(endpoint);
       setCitas(data || []);
 
       const query = clientId ? `?clientId=${clientId}` : "";
 
-      let adminDays = [];
-      let adminHours = {};
-      let adminNotes = {};
-      let pacienteDays = [
-        ...new Set((data || []).filter((c) => c.area !== "administrador" && c.estado !== "Cancelado").map((c) => c.fechaCitaStr))
-      ];
-
-      if (rolUsuario) {
+      if (isMultiArea) {
+        try {
+          const [fisioRes, nutriRes] = await Promise.allSettled([
+            api.get(`/horarios/fisioterapia${query}`),
+            api.get(`/horarios/nutriologa${query}`)
+          ]);
+          const fisioData = fisioRes.status === "fulfilled" ? (fisioRes.value?.data || {}) : {};
+          const nutriData = nutriRes.status === "fulfilled" ? (nutriRes.value?.data || {}) : {};
+          setBloqueosPorArea({
+            fisioterapia: {
+              dates: fisioData.blockedDatesAdmin || [],
+              hours: fisioData.blockedHoursAdmin || {},
+              notes: fisioData.blockedNotesAdmin || {}
+            },
+            nutricion: {
+              dates: nutriData.blockedDatesAdmin || [],
+              hours: nutriData.blockedHoursAdmin || {},
+              notes: nutriData.blockedNotesAdmin || {}
+            }
+          });
+        } catch (errHorarios) {
+          console.error("Error al obtener bloqueos de horarios por área:", errHorarios);
+        }
+      } else if (rolUsuario) {
         try {
           const { data: horariosData } = await api.get(`/horarios/${rolUsuario}${query}`);
-          adminDays = horariosData.blockedDatesAdmin || [];
-          adminHours = horariosData.blockedHoursAdmin || {};
-          adminNotes = horariosData.blockedNotesAdmin || {};
+          setRawBlockedDatesAdmin(horariosData.blockedDatesAdmin || []);
+          setRawBlockedHoursAdmin(horariosData.blockedHoursAdmin || {});
+          setRawBlockedNotesAdmin(horariosData.blockedNotesAdmin || {});
         } catch (errHorarios) {
           console.error("Error al obtener bloqueos de horario en agenda:", errHorarios);
         }
       }
 
-      setBlockedDatesAdmin(adminDays);
-      setBlockedHoursAdmin(adminHours);
-      setBlockedNotesAdmin(adminNotes);
-      setBlockedDatesPaciente(pacienteDays);
-
-      const targetDay = selectedDay || hoyStr;
-      let citasDia = (data || []).filter((c) => c.fechaCitaStr === targetDay && c.estado !== "Cancelado");
-
-      // Quitar de la lista las citas de hoy cuya hora ya transcurrió
-      if (targetDay === hoyStr) {
-        citasDia = citasDia.filter((c) => !isHourPassed(c.horaCita, targetDay));
-      }
-
-      citasDia.sort((a, b) => (a.horaCita > b.horaCita ? 1 : -1));
-
       if (!selectedDay) {
         setSelectedDay(hoyStr);
       }
-      setCitasDelDia(citasDia);
     } catch (err) {
       console.error("Error al cargar citas:", err);
     } finally {
@@ -182,7 +221,100 @@ export default function AgendaCitas() {
 
   useEffect(() => {
     fetchCitas();
-  }, [rolUsuario, clientId, selectedDay]);
+  }, [rolUsuario, isMultiArea, clientId, selectedDay]);
+
+  // Citas filtradas por área seleccionada (recepción/admin pueden filtrar Todas | Fisioterapia | Nutrición)
+  const citasFiltradas = useMemo(() => {
+    if (!isMultiArea || areaFiltro === "todas") return citas || [];
+    return (citas || []).filter((c) => normalizeAreaKey(c.area) === areaFiltro);
+  }, [citas, isMultiArea, areaFiltro]);
+
+  // Días con citas activas según el filtro actual
+  const blockedDatesPaciente = useMemo(() => {
+    return [
+      ...new Set(
+        citasFiltradas
+          .filter((c) => c.area !== "administrador" && c.estado !== "Cancelado")
+          .map((c) => c.fechaCitaStr)
+      )
+    ];
+  }, [citasFiltradas]);
+
+  // Bloqueos activos según perfil y filtro de área
+  const { blockedDatesAdmin, blockedHoursAdmin, blockedNotesAdmin } = useMemo(() => {
+    const sanitizeHoursMap = (hoursMap = {}) => {
+      const cleaned = {};
+      Object.keys(hoursMap).forEach((iso) => {
+        cleaned[iso] = (hoursMap[iso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
+      });
+      return cleaned;
+    };
+
+    if (!isMultiArea) {
+      return {
+        blockedDatesAdmin: rawBlockedDatesAdmin,
+        blockedHoursAdmin: sanitizeHoursMap(rawBlockedHoursAdmin),
+        blockedNotesAdmin: rawBlockedNotesAdmin
+      };
+    }
+
+    if (areaFiltro === "fisioterapia") {
+      return {
+        blockedDatesAdmin: bloqueosPorArea.fisioterapia.dates || [],
+        blockedHoursAdmin: sanitizeHoursMap(bloqueosPorArea.fisioterapia.hours),
+        blockedNotesAdmin: bloqueosPorArea.fisioterapia.notes || {}
+      };
+    }
+
+    if (areaFiltro === "nutricion") {
+      return {
+        blockedDatesAdmin: bloqueosPorArea.nutricion.dates || [],
+        blockedHoursAdmin: sanitizeHoursMap(bloqueosPorArea.nutricion.hours),
+        blockedNotesAdmin: bloqueosPorArea.nutricion.notes || {}
+      };
+    }
+
+    // Modo "todas": combinar bloqueos de Fisioterapia y Nutrición
+    const fisio = bloqueosPorArea.fisioterapia;
+    const nutri = bloqueosPorArea.nutricion;
+    const allDates = [...new Set([...(fisio.dates || []), ...(nutri.dates || [])])];
+    const mergedHours = {};
+    const mergedNotes = {};
+
+    allDates.forEach((iso) => {
+      const fisioHasDate = (fisio.dates || []).includes(iso);
+      const nutriHasDate = (nutri.dates || []).includes(iso);
+      const fHoursRaw = (fisio.hours?.[iso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
+      const nHoursRaw = (nutri.hours?.[iso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
+      const fHours = fisioHasDate && fHoursRaw.length === 0 ? [...HORAS_GCAL] : fHoursRaw;
+      const nHours = nutriHasDate && nHoursRaw.length === 0 ? [...HORAS_GCAL] : nHoursRaw;
+      mergedHours[iso] = [...new Set([...fHours, ...nHours])].sort();
+
+      const fNote = (fisio.notes?.[iso] || "").trim();
+      const nNote = (nutri.notes?.[iso] || "").trim();
+      const noteParts = [];
+      if (fNote) noteParts.push(`Fisioterapia: ${fNote}`);
+      if (nNote) noteParts.push(`Nutrición: ${nNote}`);
+      mergedNotes[iso] = noteParts.join(" • ");
+    });
+
+    return {
+      blockedDatesAdmin: allDates,
+      blockedHoursAdmin: mergedHours,
+      blockedNotesAdmin: mergedNotes
+    };
+  }, [isMultiArea, areaFiltro, rawBlockedDatesAdmin, rawBlockedHoursAdmin, rawBlockedNotesAdmin, bloqueosPorArea]);
+
+  // Mantener citasDelDia sincronizado con el filtro de área y día seleccionado
+  useEffect(() => {
+    const targetDay = selectedDay || hoyStr;
+    let citasDia = citasFiltradas.filter((c) => c.fechaCitaStr === targetDay && c.estado !== "Cancelado");
+    if (targetDay === hoyStr) {
+      citasDia = citasDia.filter((c) => !isHourPassed(c.horaCita, targetDay));
+    }
+    citasDia.sort((a, b) => (a.horaCita > b.horaCita ? 1 : -1));
+    setCitasDelDia(citasDia);
+  }, [citasFiltradas, selectedDay, hoyStr]);
 
   const handleDayClick = (date) => {
     const iso = toLocalISODate(date);
@@ -232,14 +364,14 @@ export default function AgendaCitas() {
 
   // Lista de citas canceladas ordenadas de la más reciente a la más antigua
   const citasCanceladas = useMemo(() => {
-    return (citas || [])
+    return (citasFiltradas || [])
       .filter((c) => c.estado === "Cancelado")
       .sort((a, b) => {
         const dateA = a.fechaCancelacion ? new Date(a.fechaCancelacion).getTime() : new Date(`${a.fechaCitaStr}T${a.horaCita || "00:00"}`).getTime();
         const dateB = b.fechaCancelacion ? new Date(b.fechaCancelacion).getTime() : new Date(`${b.fechaCitaStr}T${b.horaCita || "00:00"}`).getTime();
         return dateB - dateA;
       });
-  }, [citas]);
+  }, [citasFiltradas]);
 
   const citasCanceladasFiltradas = useMemo(() => {
     return citasCanceladas.filter((c) => {
@@ -283,8 +415,8 @@ export default function AgendaCitas() {
   }, [citasCanceladas]);
 
   const citasActivasCount = useMemo(() => {
-    return (citas || []).filter((c) => c.estado !== "Cancelado").length;
-  }, [citas]);
+    return (citasFiltradas || []).filter((c) => c.estado !== "Cancelado").length;
+  }, [citasFiltradas]);
 
   // Cálculos y navegación para la Vista por Semana
   const getStartOfWeek = (d) => {
@@ -335,7 +467,7 @@ export default function AgendaCitas() {
   // Mapa de citas por fecha para acceso O(1) en la vista semanal
   const citasPorFecha = useMemo(() => {
     const map = {};
-    (citas || []).forEach((c) => {
+    (citasFiltradas || []).forEach((c) => {
       if (c.estado === "Cancelado") return;
       if (!map[c.fechaCitaStr]) {
         map[c.fechaCitaStr] = [];
@@ -346,7 +478,7 @@ export default function AgendaCitas() {
       map[dateKey].sort((a, b) => (a.horaCita > b.horaCita ? 1 : -1));
     });
     return map;
-  }, [citas]);
+  }, [citasFiltradas]);
 
   const handlePrevWeek = () => {
     setWeekDate((prev) => new Date(prev.getTime() - 7 * 24 * 60 * 60 * 1000));
@@ -462,12 +594,6 @@ export default function AgendaCitas() {
   // Estado y constantes para la cuadrícula estilo Google Calendar
   const [citaSeleccionadaGcal, setCitaSeleccionadaGcal] = useState(null);
 
-  const HORAS_GCAL = [
-    "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00",
-    "20:00", "21:00", "22:00"
-  ];
-
   const getCitasEnSlot = (fechaIso, horaBase) => {
     const diaCitas = citasPorFecha[fechaIso] || [];
     const targetHour = parseInt(horaBase.split(":")[0], 10);
@@ -478,59 +604,110 @@ export default function AgendaCitas() {
     });
   };
 
-  // Helper robusto para comparar horas (ej. "8:00" === "08:00", "8:00 AM" === "08:00")
-  const isHourMatch = (list = [], targetHour) => {
-    if (!Array.isArray(list) || !targetHour) return false;
-    const targetClean = targetHour.trim();
-    const targetHourNum = parseInt(targetClean.split(":")[0], 10);
-    const targetMinNum = parseInt(targetClean.split(":")[1] || "0", 10);
-
-    return list.some((h) => {
-      if (!h) return false;
-      const clean = String(h).trim();
-      if (clean === targetClean) return true;
-      const match = clean.match(/^(\d{1,2}):(\d{2})/);
-      if (!match) return false;
-      let hNum = parseInt(match[1], 10);
-      const mNum = parseInt(match[2], 10);
-      const upper = clean.toUpperCase();
-      if (upper.includes("PM") && hNum < 12) hNum += 12;
-      if (upper.includes("AM") && hNum === 12) hNum = 0;
-      return hNum === targetHourNum && mNum === targetMinNum;
-    });
+  const isAreaSlotBlocked = (areaBlock, dateIso, hora) => {
+    if (!areaBlock) return false;
+    const esDia = (areaBlock.dates || []).includes(dateIso);
+    const horas = (areaBlock.hours?.[dateIso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
+    if (esDia && (horas.length === 0 || horas.length >= HORAS_GCAL.length)) {
+      return true;
+    }
+    return isHourMatch(horas, hora);
   };
 
-  const checkIsSlotBlocked = (dateIso, hora, citasEnHora = []) => {
-    // Si ya existe una cita programada en esta hora, no es un slot bloqueado sino una cita activa
-    if (citasEnHora.length > 0) return false;
-
-    // 1. Domingo bloqueado por configuración de cliente
+  const getSlotBlockInfo = (dateIso, hora) => {
     const isSunday = new Date(dateIso + "T00:00:00").getDay() === 0;
-    if (user?.client?.blockSundays && isSunday) return true;
+    if (user?.client?.blockSundays && isSunday) {
+      return {
+        isBlocked: true,
+        isClickDisabled: true,
+        blockedAreas: [],
+        label: "Domingo bloqueado",
+        shortLabel: "Domingo",
+        note: ""
+      };
+    }
 
-    const horasBloqueadas = blockedHoursAdmin[dateIso] || [];
+    if (isMultiArea && areaFiltro === "todas") {
+      const fisioBlocked = isAreaSlotBlocked(bloqueosPorArea.fisioterapia, dateIso, hora);
+      const nutriBlocked = isAreaSlotBlocked(bloqueosPorArea.nutricion, dateIso, hora);
+      if (!fisioBlocked && !nutriBlocked) {
+        return { isBlocked: false, isClickDisabled: false, blockedAreas: [], label: "", shortLabel: "", note: "" };
+      }
+
+      const blockedAreas = [];
+      const notes = [];
+      if (fisioBlocked) {
+        blockedAreas.push("Fisioterapia");
+        const fn = (bloqueosPorArea.fisioterapia.notes?.[dateIso] || "").trim();
+        if (fn) notes.push(nutriBlocked ? `Fisio: ${fn}` : fn);
+      }
+      if (nutriBlocked) {
+        blockedAreas.push("Nutrición");
+        const nn = (bloqueosPorArea.nutricion.notes?.[dateIso] || "").trim();
+        if (nn) notes.push(fisioBlocked ? `Nutri: ${nn}` : nn);
+      }
+
+      const bothBlocked = fisioBlocked && nutriBlocked;
+      return {
+        isBlocked: true,
+        isClickDisabled: bothBlocked,
+        blockedAreas,
+        label: bothBlocked ? "Bloqueado (Fisio y Nutri)" : fisioBlocked ? "Bloqueado (Fisioterapia)" : "Bloqueado (Nutrición)",
+        shortLabel: bothBlocked ? "Bloqueado" : fisioBlocked ? "Bloq. Fisio" : "Bloq. Nutri",
+        note: notes.join(" • ")
+      };
+    }
+
+    const horasBloqueadas = (blockedHoursAdmin[dateIso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
     const esDiaEnAdmin = blockedDatesAdmin.includes(dateIso);
+    const blocked =
+      (esDiaEnAdmin && (horasBloqueadas.length === 0 || horasBloqueadas.length >= HORAS_GCAL.length)) ||
+      isHourMatch(horasBloqueadas, hora);
 
-    // 2. Si el día está registrado en blockedDatesAdmin y no tiene horas específicas (o tiene >= HORAS_GCAL.length horas), el día entero está bloqueado
-    if (esDiaEnAdmin && (horasBloqueadas.length === 0 || horasBloqueadas.length >= HORAS_GCAL.length)) {
-      return true;
+    if (!blocked) {
+      return { isBlocked: false, isClickDisabled: false, blockedAreas: [], label: "", shortLabel: "", note: "" };
     }
 
-    // 3. Si la hora específica coincide con la lista de horas bloqueadas del día
-    if (isHourMatch(horasBloqueadas, hora)) {
-      return true;
-    }
+    const areaTag = isMultiArea
+      ? (areaFiltro === "fisioterapia" ? " (Fisioterapia)" : areaFiltro === "nutricion" ? " (Nutrición)" : "")
+      : "";
+    return {
+      isBlocked: true,
+      isClickDisabled: true,
+      blockedAreas: areaFiltro === "fisioterapia" ? ["Fisioterapia"] : areaFiltro === "nutricion" ? ["Nutrición"] : [],
+      label: `Bloqueado${areaTag}`,
+      shortLabel: "Bloqueado",
+      note: blockedNotesAdmin[dateIso] || ""
+    };
+  };
 
-    return false;
+  // Detalle de bloqueos por área para banners del día (Día, Mes y Bottom Sheet)
+  const getDayAreaBlockEntries = (dateIso) => {
+    if (!isMultiArea || areaFiltro !== "todas" || !dateIso) return [];
+    const entries = [];
+    [
+      { key: "fisioterapia", label: "Fisioterapia" },
+      { key: "nutricion", label: "Nutrición" }
+    ].forEach(({ key, label }) => {
+      const areaData = bloqueosPorArea[key];
+      const hasDate = (areaData?.dates || []).includes(dateIso);
+      const hours = (areaData?.hours?.[dateIso] || []).filter((h) => isHourMatch(HORAS_GCAL, h));
+      const note = (areaData?.notes?.[dateIso] || "").trim();
+      const isFull = hasDate && (hours.length === 0 || hours.length >= HORAS_GCAL.length);
+      if (isFull || hours.length > 0 || note) {
+        entries.push({ key, label, isFull, hours, note });
+      }
+    });
+    return entries;
   };
 
   const getCurrentTimeOffsetPercent = () => {
     const now = new Date();
     const h = now.getHours();
     const m = now.getMinutes();
-    if (h < 8 || h >= 23) return null;
+    if (h < 8 || h >= 20) return null;
     const minutesSince8 = (h - 8) * 60 + m;
-    const totalMinutes = HORAS_GCAL.length * 60; // 8:00 a 23:00
+    const totalMinutes = HORAS_GCAL.length * 60; // 8:00 a 20:00
     return (minutesSince8 / totalMinutes) * 100;
   };
 
@@ -916,39 +1093,43 @@ export default function AgendaCitas() {
         .gcal-slot.blocked {
           background: repeating-linear-gradient(
             45deg,
-            rgba(241, 245, 249, 0.7),
-            rgba(241, 245, 249, 0.7) 10px,
-            rgba(226, 232, 240, 0.45) 10px,
-            rgba(226, 232, 240, 0.45) 20px
+            rgba(254, 226, 226, 0.55),
+            rgba(254, 226, 226, 0.55) 10px,
+            rgba(241, 245, 249, 0.65) 10px,
+            rgba(241, 245, 249, 0.65) 20px
           );
           cursor: not-allowed;
+        }
+        .gcal-slot.blocked.partial-clickable {
+          cursor: pointer;
         }
         .gcal-slot.blocked:hover {
           background: repeating-linear-gradient(
             45deg,
-            rgba(241, 245, 249, 0.9),
-            rgba(241, 245, 249, 0.9) 10px,
-            rgba(226, 232, 240, 0.65) 10px,
-            rgba(226, 232, 240, 0.65) 20px
+            rgba(254, 202, 202, 0.6),
+            rgba(254, 202, 202, 0.6) 10px,
+            rgba(241, 245, 249, 0.8) 10px,
+            rgba(241, 245, 249, 0.8) 20px
           );
         }
         .gcal-slot-dia.blocked {
-          border-left: 3px solid rgba(239, 68, 68, 0.35);
+          border-left: 3px solid rgba(239, 68, 68, 0.55);
         }
         .gcal-slot-blocked-indicator {
           display: flex;
           align-items: center;
+          flex-wrap: wrap;
           gap: 6px;
           height: 100%;
           padding: 0 8px;
-          color: #94a3b8;
-          font-size: 0.75rem;
-          font-weight: 500;
+          color: #b91c1c;
+          font-size: 0.76rem;
+          font-weight: 600;
           pointer-events: none;
         }
         .gcal-slot-blocked-indicator svg {
           color: #ef4444;
-          opacity: 0.75;
+          opacity: 0.85;
         }
         .gcal-slot-blocked-note {
           font-size: 0.7rem;
@@ -956,6 +1137,38 @@ export default function AgendaCitas() {
           color: #64748b;
           font-style: italic;
           margin-left: 2px;
+        }
+        .gcal-slot-partial-block-pill {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          background: rgba(239, 68, 68, 0.12);
+          color: #b91c1c;
+          border: 1px solid rgba(239, 68, 68, 0.3);
+          border-radius: 6px;
+          padding: 2px 7px;
+          font-size: 0.68rem;
+          font-weight: 700;
+          width: fit-content;
+          margin-top: 2px;
+        }
+        .gcal-week-blocked-indicator {
+          display: inline-flex;
+          align-items: center;
+          gap: 4px;
+          color: #b91c1c;
+          background: rgba(239, 68, 68, 0.1);
+          border: 1px solid rgba(239, 68, 68, 0.25);
+          border-radius: 4px;
+          padding: 2px 5px;
+          font-size: 0.64rem;
+          font-weight: 700;
+          width: fit-content;
+          pointer-events: none;
+          max-width: 100%;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
         }
 
         .gcal-event-chip {
@@ -1593,6 +1806,32 @@ export default function AgendaCitas() {
                     <FaCalendarAlt size={12} /> <span>Mes</span>
                   </button>
                 </div>
+
+                {isMultiArea && (
+                  <div className="agenda-segmented-views" title="Filtrar agenda y bloqueos por área">
+                    <button
+                      type="button"
+                      className={`segmented-view-btn ${areaFiltro === "todas" ? "active" : ""}`}
+                      onClick={() => setAreaFiltro("todas")}
+                    >
+                      Todas
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-view-btn ${areaFiltro === "fisioterapia" ? "active" : ""}`}
+                      onClick={() => setAreaFiltro("fisioterapia")}
+                    >
+                      Fisioterapia
+                    </button>
+                    <button
+                      type="button"
+                      className={`segmented-view-btn ${areaFiltro === "nutricion" ? "active" : ""}`}
+                      onClick={() => setAreaFiltro("nutricion")}
+                    >
+                      Nutrición
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="agenda-toolbar-right" style={{ marginLeft: "auto" }}>
@@ -1678,11 +1917,13 @@ export default function AgendaCitas() {
                       const activeBlockedHours = blockedHoursAdmin[activeIso] || [];
                       const activeNote = blockedNotesAdmin[activeIso] || "";
                       const isSunday = new Date(activeIso + "T00:00:00").getDay() === 0;
+                      const isSundayBlocked = !!(user?.client?.blockSundays && isSunday);
+                      const areaBlockEntries = getDayAreaBlockEntries(activeIso);
                       const isFullyBlocked =
-                        (blockedDatesAdmin.includes(activeIso) && (activeBlockedHours.length === 0 || activeBlockedHours.length >= 12)) ||
-                        (user?.client?.blockSundays && isSunday);
+                        (blockedDatesAdmin.includes(activeIso) && (activeBlockedHours.length === 0 || activeBlockedHours.length >= HORAS_GCAL.length)) ||
+                        isSundayBlocked;
 
-                      if (!isFullyBlocked && activeBlockedHours.length === 0 && !activeNote) return null;
+                      if (!isFullyBlocked && activeBlockedHours.length === 0 && !activeNote && areaBlockEntries.length === 0) return null;
 
                       return (
                         <div
@@ -1696,45 +1937,93 @@ export default function AgendaCitas() {
                             textAlign: "left",
                             display: "flex",
                             flexDirection: "column",
-                            gap: "4px"
+                            gap: "5px"
                           }}
                         >
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
-                            <FaLock size={12} />
-                            <span>
-                              {isFullyBlocked
-                                ? isSunday && user?.client?.blockSundays
-                                  ? "Domingo bloqueado por configuración de la clínica"
-                                  : "Día completo bloqueado por administración"
-                                : `${activeBlockedHours.length} horario${activeBlockedHours.length === 1 ? "" : "s"} bloqueado${activeBlockedHours.length === 1 ? "" : "s"} por administración:`}
-                            </span>
-                          </div>
-                          {!isFullyBlocked && activeBlockedHours.length > 0 && (
-                            <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" }}>
-                              {activeBlockedHours.map((h) => (
-                                <span
-                                  key={h}
-                                  style={{
-                                    background: "rgba(239, 68, 68, 0.12)",
-                                    color: "#b91c1c",
-                                    padding: "1px 6px",
-                                    borderRadius: "4px",
-                                    fontSize: "0.74rem",
-                                    fontWeight: 700
-                                  }}
-                                >
-                                  {h}
+                          {isSundayBlocked ? (
+                            <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
+                              <FaLock size={12} />
+                              <span>Domingo bloqueado por configuración de la clínica</span>
+                            </div>
+                          ) : isMultiArea && areaFiltro === "todas" && areaBlockEntries.length > 0 ? (
+                            areaBlockEntries.map((entry) => (
+                              <div key={entry.key} style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700, flexWrap: "wrap" }}>
+                                  <FaLock size={11} />
+                                  <span>
+                                    {entry.label}:{" "}
+                                    {entry.isFull
+                                      ? "Día completo bloqueado"
+                                      : `${entry.hours.length} horario${entry.hours.length === 1 ? "" : "s"} bloqueado${entry.hours.length === 1 ? "" : "s"}`}
+                                  </span>
+                                </div>
+                                {!entry.isFull && entry.hours.length > 0 && (
+                                  <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginLeft: "18px" }}>
+                                    {entry.hours.map((h) => (
+                                      <span
+                                        key={`${entry.key}-${h}`}
+                                        style={{
+                                          background: "rgba(239, 68, 68, 0.12)",
+                                          color: "#b91c1c",
+                                          padding: "1px 6px",
+                                          borderRadius: "4px",
+                                          fontSize: "0.74rem",
+                                          fontWeight: 700
+                                        }}
+                                      >
+                                        {h}
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                                {entry.note && (
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)", marginLeft: "18px", fontSize: "0.78rem" }}>
+                                    <FaStickyNote size={11} style={{ color: "var(--danger, #ef4444)" }} />
+                                    <span>
+                                      <strong>Nota:</strong> {entry.note}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          ) : (
+                            <>
+                              <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
+                                <FaLock size={12} />
+                                <span>
+                                  {isFullyBlocked
+                                    ? "Día completo bloqueado por administración"
+                                    : `${activeBlockedHours.length} horario${activeBlockedHours.length === 1 ? "" : "s"} bloqueado${activeBlockedHours.length === 1 ? "" : "s"} por administración:`}
                                 </span>
-                              ))}
-                            </div>
-                          )}
-                          {activeNote && (
-                            <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)" }}>
-                              <FaStickyNote size={12} style={{ color: "var(--danger, #ef4444)" }} />
-                              <span>
-                                <strong>Nota:</strong> {activeNote}
-                              </span>
-                            </div>
+                              </div>
+                              {!isFullyBlocked && activeBlockedHours.length > 0 && (
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: "4px", marginTop: "2px" }}>
+                                  {activeBlockedHours.map((h) => (
+                                    <span
+                                      key={h}
+                                      style={{
+                                        background: "rgba(239, 68, 68, 0.12)",
+                                        color: "#b91c1c",
+                                        padding: "1px 6px",
+                                        borderRadius: "4px",
+                                        fontSize: "0.74rem",
+                                        fontWeight: 700
+                                      }}
+                                    >
+                                      {h}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {activeNote && (
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)" }}>
+                                  <FaStickyNote size={12} style={{ color: "var(--danger, #ef4444)" }} />
+                                  <span>
+                                    <strong>Nota:</strong> {activeNote}
+                                  </span>
+                                </div>
+                              )}
+                            </>
                           )}
                         </div>
                       );
@@ -1786,21 +2075,23 @@ export default function AgendaCitas() {
                           {HORAS_GCAL.map((hora) => {
                             const activeDateIso = selectedDay || hoyStr;
                             const citasEnHora = getCitasEnSlot(activeDateIso, hora);
-                            const isSlotBlocked = checkIsSlotBlocked(activeDateIso, hora, citasEnHora);
+                            const slotBlock = getSlotBlockInfo(activeDateIso, hora);
+                            const isSlotBlocked = slotBlock.isBlocked;
                             const isPastSlot = activeDateIso < hoyStr || (activeDateIso === hoyStr && isHourPassed(hora, activeDateIso));
+                            const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot;
 
                             return (
                               <div
                                 key={hora}
-                                className={`gcal-slot gcal-slot-dia ${isSlotBlocked ? "blocked" : isPastSlot ? "past-slot" : ""}`}
+                                className={`gcal-slot gcal-slot-dia ${isSlotBlocked ? "blocked" : isPastSlot ? "past-slot" : ""} ${isSlotBlocked && canClickSlot ? "partial-clickable" : ""}`}
                                 onClick={() => {
-                                  if (isSlotBlocked || isPastSlot) return;
+                                  if (!canClickSlot) return;
                                   setSelectedDay(activeDateIso);
                                   setShowAgendarManualModal(true);
                                 }}
                                 title={
                                   isSlotBlocked
-                                    ? `Horario bloqueado por administración${blockedNotesAdmin[activeDateIso] ? ` (${blockedNotesAdmin[activeDateIso]})` : ""}`
+                                    ? `${slotBlock.label}${slotBlock.note ? ` (${slotBlock.note})` : ""}${canClickSlot ? " — Clic para agendar en otra área disponible" : ""}`
                                     : isPastSlot
                                       ? "Horario no disponible (hora pasada)"
                                       : citasEnHora.length === 0
@@ -1811,12 +2102,24 @@ export default function AgendaCitas() {
                                 {isSlotBlocked && citasEnHora.length === 0 && (
                                   <div className="gcal-slot-blocked-indicator">
                                     <FaLock size={11} />
-                                    <span>Bloqueado</span>
-                                    {blockedNotesAdmin[activeDateIso] && (
+                                    <span>{slotBlock.label}</span>
+                                    {slotBlock.note && (
                                       <span className="gcal-slot-blocked-note">
-                                        • {blockedNotesAdmin[activeDateIso]}
+                                        • {slotBlock.note}
                                       </span>
                                     )}
+                                    {canClickSlot && (
+                                      <span style={{ fontSize: "0.68rem", color: "var(--primary, #6366f1)", marginLeft: "auto", fontWeight: 600 }}>
+                                        + Agendar otra área
+                                      </span>
+                                    )}
+                                  </div>
+                                )}
+
+                                {isSlotBlocked && citasEnHora.length > 0 && (
+                                  <div className="gcal-slot-partial-block-pill">
+                                    <FaLock size={9} />
+                                    <span>{slotBlock.label}</span>
                                   </div>
                                 )}
 
@@ -1978,22 +2281,24 @@ export default function AgendaCitas() {
                               {/* 12 Slots por hora (08:00 a 19:00) */}
                               {HORAS_GCAL.map((hora) => {
                                 const citasEnHora = getCitasEnSlot(day.iso, hora);
-                                const isSlotBlocked = checkIsSlotBlocked(day.iso, hora, citasEnHora);
+                                const slotBlock = getSlotBlockInfo(day.iso, hora);
+                                const isSlotBlocked = slotBlock.isBlocked;
                                 const isPastSlot = day.isPast || (day.isToday && isHourPassed(hora, day.iso));
+                                const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot;
 
                                 return (
                                   <div
                                     key={hora}
-                                    className={`gcal-slot ${isSlotBlocked ? "blocked" : isPastSlot ? "past-slot" : ""}`}
+                                    className={`gcal-slot ${isSlotBlocked ? "blocked" : isPastSlot ? "past-slot" : ""} ${isSlotBlocked && canClickSlot ? "partial-clickable" : ""}`}
                                     onClick={() => {
-                                      // Respetar reglas: no agendar en horario bloqueado ni pasado
-                                      if (isSlotBlocked || isPastSlot) return;
+                                      // Respetar reglas: no agendar en horario completamente bloqueado ni pasado
+                                      if (!canClickSlot) return;
                                       setSelectedDay(day.iso);
                                       setShowAgendarManualModal(true);
                                     }}
                                     title={
                                       isSlotBlocked
-                                        ? `Horario bloqueado por administración${blockedNotesAdmin[day.iso] ? ` (${blockedNotesAdmin[day.iso]})` : ""}`
+                                        ? `${slotBlock.label}${slotBlock.note ? ` (${slotBlock.note})` : ""}${canClickSlot ? " — Clic para agendar en otra área" : ""}`
                                         : isPastSlot
                                           ? "Horario no disponible (hora pasada)"
                                           : citasEnHora.length === 0
@@ -2001,6 +2306,12 @@ export default function AgendaCitas() {
                                             : ""
                                     }
                                   >
+                                    {isSlotBlocked && (
+                                      <div className="gcal-week-blocked-indicator">
+                                        <FaLock size={8} />
+                                        <span>{slotBlock.shortLabel}</span>
+                                      </div>
+                                    )}
                                     {citasEnHora.map((cita) => {
                                       const nombreCompleto = `${capitalizeWords(cita.nombres || "")} ${capitalizeWords(cita.apellidos || cita.apellidoPaterno || "")}`.trim();
                                       const esPasada = esCitaPasada(cita);
@@ -2124,8 +2435,11 @@ export default function AgendaCitas() {
                       const hoy = toLocalISODate(new Date());
                       if (user?.client?.blockSundays && date.getDay() === 0) return "sunday-blocked";
                       if (iso < hoy) return "past-day";
-                      if (blockedDatesPaciente.includes(iso)) return "blocked-paciente";
-                      if (blockedDatesAdmin.includes(iso)) return "blocked-admin";
+                      const hasPaciente = blockedDatesPaciente.includes(iso);
+                      const hasAdmin = blockedDatesAdmin.includes(iso);
+                      if (hasPaciente && hasAdmin) return "blocked-paciente has-admin-block";
+                      if (hasPaciente) return "blocked-paciente";
+                      if (hasAdmin) return "blocked-admin";
                       return null;
                     }}
                   />
@@ -2146,42 +2460,72 @@ export default function AgendaCitas() {
                         : "Selecciona un día"}
                     </h4>
 
-                    {(selectedDayBlockedHours.length > 0 || selectedDayBlockNote || isSelectedDayFullyBlocked) && (
-                      <div
-                        style={{
-                          width: "100%",
-                          background: "rgba(239, 68, 68, 0.08)",
-                          border: "1px solid rgba(239, 68, 68, 0.25)",
-                          borderRadius: "8px",
-                          padding: "0.65rem 0.85rem",
-                          color: "var(--danger, #ef4444)",
-                          fontSize: "0.82rem",
-                          textAlign: "left",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: "4px"
-                        }}
-                      >
-                        {(selectedDayBlockedHours.length > 0 || isSelectedDayFullyBlocked) && (
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
-                            <FaLock size={12} />
-                            <span>
-                              {isSelectedDayFullyBlocked
-                                ? "Día completo bloqueado por administración"
-                                : `Horas bloqueadas: ${selectedDayBlockedHours.join(", ")}`}
-                            </span>
-                          </div>
-                        )}
-                        {selectedDayBlockNote && (
-                          <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)" }}>
-                            <FaStickyNote size={12} style={{ color: "var(--danger, #ef4444)" }} />
-                            <span>
-                              <strong>Nota:</strong> {selectedDayBlockNote}
-                            </span>
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {(() => {
+                      const monthAreaEntries = getDayAreaBlockEntries(selectedDay);
+                      const hasMonthBlock = selectedDayBlockedHours.length > 0 || selectedDayBlockNote || isSelectedDayFullyBlocked || monthAreaEntries.length > 0;
+                      if (!hasMonthBlock) return null;
+
+                      return (
+                        <div
+                          style={{
+                            width: "100%",
+                            background: "rgba(239, 68, 68, 0.08)",
+                            border: "1px solid rgba(239, 68, 68, 0.25)",
+                            borderRadius: "8px",
+                            padding: "0.65rem 0.85rem",
+                            color: "var(--danger, #ef4444)",
+                            fontSize: "0.82rem",
+                            textAlign: "left",
+                            display: "flex",
+                            flexDirection: "column",
+                            gap: "5px"
+                          }}
+                        >
+                          {isMultiArea && areaFiltro === "todas" && monthAreaEntries.length > 0 ? (
+                            monthAreaEntries.map((entry) => (
+                              <div key={entry.key} style={{ display: "flex", flexDirection: "column", gap: "3px" }}>
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 700 }}>
+                                  <FaLock size={11} />
+                                  <span>
+                                    {entry.label}:{" "}
+                                    {entry.isFull
+                                      ? "Día completo bloqueado"
+                                      : `Horas bloqueadas: ${entry.hours.join(", ")}`}
+                                  </span>
+                                </div>
+                                {entry.note && (
+                                  <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)", marginLeft: "17px", fontSize: "0.78rem" }}>
+                                    <FaStickyNote size={11} style={{ color: "var(--danger, #ef4444)" }} />
+                                    <span><strong>Nota:</strong> {entry.note}</span>
+                                  </div>
+                                )}
+                              </div>
+                            ))
+                          ) : (
+                            <>
+                              {(selectedDayBlockedHours.length > 0 || isSelectedDayFullyBlocked) && (
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", fontWeight: 600 }}>
+                                  <FaLock size={12} />
+                                  <span>
+                                    {isSelectedDayFullyBlocked
+                                      ? "Día completo bloqueado por administración"
+                                      : `Horas bloqueadas: ${selectedDayBlockedHours.join(", ")}`}
+                                  </span>
+                                </div>
+                              )}
+                              {selectedDayBlockNote && (
+                                <div style={{ display: "flex", alignItems: "center", gap: "6px", color: "var(--text-main)" }}>
+                                  <FaStickyNote size={12} style={{ color: "var(--danger, #ef4444)" }} />
+                                  <span>
+                                    <strong>Nota:</strong> {selectedDayBlockNote}
+                                  </span>
+                                </div>
+                              )}
+                            </>
+                          )}
+                        </div>
+                      );
+                    })()}
 
                     {selectedDay && (
                       <button
@@ -3944,6 +4288,7 @@ export default function AgendaCitas() {
       {showAgendarManualModal && (
         <ModalAgendarManual
           selectedDateInitial={selectedDay}
+          initialArea={areaFiltro === "nutricion" ? "nutriologa" : "fisioterapia"}
           onClose={() => setShowAgendarManualModal(false)}
           onSaveSuccess={() => {
             setShowMobileDaySheet(false);

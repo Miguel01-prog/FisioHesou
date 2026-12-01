@@ -12,8 +12,7 @@ import { FaLock, FaClock, FaStickyNote, FaTrashAlt } from "react-icons/fa";
 const WORK_HOURS = [
   "08:00", "09:00", "10:00", "11:00",
   "12:00", "13:00", "14:00", "15:00",
-  "16:00", "17:00", "18:00", "19:00",
-  "20:00", "21:00", "22:00"
+  "16:00", "17:00", "18:00", "19:00"
 ];
 
 const CalendarioBloqueo = ({ role: initialRole }) => {
@@ -55,8 +54,8 @@ const CalendarioBloqueo = ({ role: initialRole }) => {
 
   // Día lleno
   const isDayFullyBlocked = (fechaStr) => {
-    const bloqueadas = blockedHoursAdmin[fechaStr] || [];
-    const citas = blockedHoursCitas[fechaStr] || [];
+    const bloqueadas = (blockedHoursAdmin[fechaStr] || []).filter((h) => WORK_HOURS.includes(h));
+    const citas = (blockedHoursCitas[fechaStr] || []).filter((h) => WORK_HOURS.includes(h));
     const totalOcupadas = new Set([...bloqueadas, ...citas]);
     return totalOcupadas.size >= WORK_HOURS.length;
   };
@@ -68,7 +67,7 @@ const CalendarioBloqueo = ({ role: initialRole }) => {
     if (fechaStr < hoyStr) return; // no días pasados
 
     setSelectedDay(fechaStr);
-    setSelectedHours(blockedHoursAdmin[fechaStr] || []);
+    setSelectedHours((blockedHoursAdmin[fechaStr] || []).filter((h) => WORK_HOURS.includes(h)));
     setNoteText(blockedNotesAdmin[fechaStr] || "");
   };
 
@@ -381,8 +380,8 @@ const CalendarioBloqueo = ({ role: initialRole }) => {
                       </p>
                     ) : (
                       activeBlockedDates.map((dateStr) => {
-                        const hours = blockedHoursAdmin[dateStr] || [];
-                        const isFull = hours.length === WORK_HOURS.length;
+                        const hours = (blockedHoursAdmin[dateStr] || []).filter((h) => WORK_HOURS.includes(h));
+                        const isFull = hours.length >= WORK_HOURS.length;
                         return (
                           <div
                             key={dateStr}

@@ -2,6 +2,52 @@
 import configuracion from "../models/configuracion.model.js";
 import confItemSchema from "../models/conf-item.model.js";
 
+const DEFAULT_EJERCICIOS = [
+  "Aqua gym",
+  "Artes marciales",
+  "Atletismo",
+  "Baile",
+  "Basquetbol",
+  "Béisbol",
+  "Boxeo",
+  "Calistenia",
+  "Caminata",
+  "Ciclismo",
+  "Crossfit",
+  "Fútbol",
+  "Gimnasia",
+  "Gimnasio",
+  "Jardinería",
+  "Montañismo",
+  "Natación",
+  "Pilates",
+  "Running (carreras)",
+  "Senderismo",
+  "Spinning",
+  "Tenis",
+  "Triatlón",
+  "Voleibol",
+  "Yoga",
+  "Zumba"
+];
+
+const ensureDefaultEjercicios = async (configDoc, clientId) => {
+  if (!configDoc || configDoc.clave !== "AntEje") return;
+  const count = await confItemSchema.countDocuments({
+    configuracion: configDoc._id,
+    clientId
+  });
+  if (count === 0) {
+    const docs = DEFAULT_EJERCICIOS.map((valor) => ({
+      configuracion: configDoc._id,
+      valor,
+      clientId
+    }));
+    await confItemSchema.insertMany(docs);
+    console.log(`ensureDefaultEjercicios: Precargados ${docs.length} ejercicios iniciales para cliente:`, clientId);
+  }
+};
+
 // Crear nueva configuración
 export const crearConfiguracion = async (req, res) => {
     console.log("crearConfiguracion: Iniciando creación de configuración");
@@ -36,6 +82,14 @@ export const obtenerConfiguraciones = async (req, res) => {
             await configuracion.create({ clave: "AntFam", descripcion: "Antecedentes Familiares", clientId });
             console.log("obtenerConfiguraciones: Creada configuración inicial AntFam para cliente:", clientId);
         }
+
+        // Asegurar que exista la categoría de Ejercicios inicial y sus opciones por defecto
+        let ejeConfig = await configuracion.findOne({ clave: "AntEje", clientId });
+        if (!ejeConfig) {
+            ejeConfig = await configuracion.create({ clave: "AntEje", descripcion: "Ejercicios", clientId });
+            console.log("obtenerConfiguraciones: Creada configuración inicial AntEje para cliente:", clientId);
+        }
+        await ensureDefaultEjercicios(ejeConfig, clientId);
 
         const configuraciones = await configuracion.find({ clientId });
         res.json({ ok: true, configuraciones });
@@ -94,15 +148,22 @@ export const obtenerItemsPorClave = async (req, res) => {
       } else if (clave === "AntFam") {
         config = await configuracion.create({ clave: "AntFam", descripcion: "Antecedentes Familiares", clientId });
         console.log("obtenerItemsPorClave: Auto-creada configuración inicial AntFam");
+      } else if (clave === "AntEje") {
+        config = await configuracion.create({ clave: "AntEje", descripcion: "Ejercicios", clientId });
+        console.log("obtenerItemsPorClave: Auto-creada configuración inicial AntEje");
       } else {
         return res.json({ ok: true, items: [] });
       }
     }
 
+    if (clave === "AntEje") {
+      await ensureDefaultEjercicios(config, clientId);
+    }
+
     const items = await confItemSchema.find({
       configuracion: config._id,
       clientId
-    });
+    }).sort({ valor: 1 });
 
     res.json({ ok: true, items });
   } catch (error) {

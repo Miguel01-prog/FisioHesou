@@ -41,7 +41,8 @@ import {
   FaHeartbeat,
   FaExclamationTriangle,
   FaHands,
-  FaFlask
+  FaFlask,
+  FaBullseye
 } from "react-icons/fa";
 
 const getEvaTextDescription = (val) => {
@@ -294,6 +295,41 @@ const FormularioHistorial = () => {
   const [itemsAntMed, setItemsAntMed] = useState([]);
   const [antecedenteMedico, setAntecedenteMedico] = useState("");
   const [anioSeleccionado, setAnioSeleccionado] = useState("");
+  const [itemsAntEje, setItemsAntEje] = useState([]);
+  const [actividadSeleccionada, setActividadSeleccionada] = useState("");
+  const [frecuenciaSeleccionada, setFrecuenciaSeleccionada] = useState("");
+
+  const DEFAULT_ACTIVIDADES_FISICAS = [
+    "Aqua gym", "Artes marciales", "Atletismo", "Baile", "Basquetbol",
+    "Béisbol", "Boxeo", "Calistenia", "Caminata", "Ciclismo", "Crossfit",
+    "Fútbol", "Gimnasia", "Gimnasio", "Jardinería", "Montañismo", "Natación",
+    "Pilates", "Running (carreras)", "Senderismo", "Spinning", "Tenis",
+    "Triatlón", "Voleibol", "Yoga", "Zumba"
+  ];
+  const OPCIONES_FRECUENCIA_SEMANAL = [1, 2, 3, 4, 5, 6, 7];
+  const ZONAS_DOLOR = [
+    "Cervical",
+    "Dorsal",
+    "Lumbar",
+    "Hombro Izquierdo",
+    "Hombro Derecho",
+    "Codo Izquierdo",
+    "Codo Derecho",
+    "Muñeca Izquierda",
+    "Muñeca Derecha",
+    "Cadera Izquierda",
+    "Cadera Derecha",
+    "Rodilla Izquierda",
+    "Rodilla Derecha",
+    "Tobillo Izquierdo",
+    "Tobillo Derecho",
+    "Cabeza",
+    "Pecho",
+    "Abdomen"
+  ];
+  const opcionesEjercicios = itemsAntEje.length > 0
+    ? itemsAntEje
+    : DEFAULT_ACTIVIDADES_FISICAS.map((nombre) => ({ _id: nombre, valor: nombre }));
   const [edadEditable, setEdadEditable] = useState("");
   const [hasDraft, setHasDraft] = useState(false);
 
@@ -333,12 +369,15 @@ const FormularioHistorial = () => {
   const [formData, setFormData] = useState({
     antecedentesFamiliares: [],
     antecedentesMedicos: [],
+    habitosDeEjercicio: [],
     antecedentesQuirurgicos: "",
     intervencionesPrevias: "",
     cualesIntervenciones: [""],
     duracionPlan: "",
     consentimientoInformado: "",
     objetivoCortoPlazo: "",
+    objetivosPaciente: "",
+    expectativasPaciente: "",
     obserExploraciones: "",
     pruebasEspeciales: "",
     cualesPruebasEspeciales: [""],
@@ -360,6 +399,8 @@ const FormularioHistorial = () => {
     dolor24hrs: "",
     tipo: "",
     tipoOtra: "",
+    zonaDolor: "",
+    zonaDolorOtra: "",
     facModifica: "",
     sensacion: "",
     sensacionOtra: "",
@@ -798,8 +839,18 @@ const FormularioHistorial = () => {
       }
     };
 
+    const cargarEjercicios = async () => {
+      try {
+        const { data } = await api.get("/configuracion/item/AntEje");
+        setItemsAntEje(data.items || []);
+      } catch (error) {
+        console.error("Error cargando ejercicios", error);
+      }
+    };
+
     cargarAntecedentesFamiliares();
     cargarAntecedentesMedicos();
+    cargarEjercicios();
 
     // Check for draft and load it if exists and matches current patient
     const savedDraft = localStorage.getItem("historial_clinico_borrador");
@@ -958,6 +1009,14 @@ const FormularioHistorial = () => {
       ...prev,
       [name]: value
     }));
+    if (name === "actividadFisica" && (!value || value === "ninguno")) {
+      setFormData(prev => ({
+        ...prev,
+        habitosDeEjercicio: []
+      }));
+      setActividadSeleccionada("");
+      setFrecuenciaSeleccionada("");
+    }
   };
 
   const toggleAdiccion = (key) => {
@@ -1175,6 +1234,8 @@ const FormularioHistorial = () => {
         cualesIntervenciones: formData.cualesIntervenciones,
         medicacionActual: formData.medActual || "Ninguna",
         objetivoCortoPlazo: formData.objetivoCortoPlazo,
+        objetivosPaciente: formData.objetivosPaciente || "",
+        expectativasPaciente: formData.expectativasPaciente || "",
         obserExploraciones: formData.obserExploraciones,
         pruebasEspeciales: formData.pruebasEspeciales,
         cualesPruebasEspeciales: formData.cualesPruebasEspeciales,
@@ -1191,6 +1252,8 @@ const FormularioHistorial = () => {
         eva: formData.eva,
         dolor24hrs: formData.dolor24hrs,
         tipo: formData.tipo === "otra" ? formData.tipoOtra : formData.tipo,
+        zonaDolor: formData.zonaDolor === "otra" ? (formData.zonaDolorOtra || "") : (formData.zonaDolor || ""),
+        zonaDolorOtra: formData.zonaDolorOtra || "",
         facModifica: formData.facModifica,
         sensacion: formData.sensacion === "otra" ? formData.sensacionOtra : formData.sensacion,
         anioQuirurgico: formData.anioQuirurgico,
@@ -1803,6 +1866,26 @@ const FormularioHistorial = () => {
                       </select>
                       {formData.tipo === "otra" && (
                         <input type="text" className="input mt-2" value={formData.tipoOtra || ""} onChange={(e) => setFormData({ ...formData, tipoOtra: e.target.value })} placeholder="Especifique tipo..." style={{ marginTop: "8px" }} />
+                      )}
+                    </div>
+                    <div className="col">
+                      <label className="form-label">Zona de dolor</label>
+                      <select name="zonaDolor" className="input" value={formData.zonaDolor || ""} onChange={handleInputChange}>
+                        <option value="">-- Seleccionar --</option>
+                        {ZONAS_DOLOR.map((z) => (
+                          <option key={z} value={z}>{z}</option>
+                        ))}
+                        <option value="otra">Otra zona (Especificar)...</option>
+                      </select>
+                      {formData.zonaDolor === "otra" && (
+                        <input
+                          type="text"
+                          className="input mt-2"
+                          value={formData.zonaDolorOtra || ""}
+                          onChange={(e) => setFormData({ ...formData, zonaDolorOtra: e.target.value })}
+                          placeholder="Escriba la zona..."
+                          style={{ marginTop: "8px" }}
+                        />
                       )}
                     </div>
                     <div className="col" style={{ gridColumn: "1 / -1" }}>
@@ -2434,11 +2517,146 @@ const FormularioHistorial = () => {
                       <label className="form-label">Actividad física</label>
                       <select name="actividadFisica" className="input" value={antecedentesNoPatologicos.actividadFisica} onChange={handleNoPatChange}>
                         <option value="">Seleccione</option>
+                        <option value="ninguno">Ninguno</option>
                         <option value="ligera">Ligera</option>
                         <option value="moderada">Moderada</option>
                         <option value="fuerte">Fuerte</option>
                       </select>
                     </div>
+                    {antecedentesNoPatologicos.actividadFisica && antecedentesNoPatologicos.actividadFisica !== "ninguno" && (() => {
+                      const actividadesActuales = (formData.habitosDeEjercicio || []).filter(Boolean);
+                      const limiteAlcanzado = actividadesActuales.length >= 3;
+                      const puedeAgregar = !limiteAlcanzado && Boolean(actividadSeleccionada) && Boolean(frecuenciaSeleccionada);
+
+                      return (
+                        <div className="col col-span-2 fade-in-up">
+                          <div style={{ display: "flex", gap: "0.55rem", flexWrap: "wrap", alignItems: "flex-end" }}>
+                            <div style={{ flex: "2 1 180px", minWidth: "150px", display: "flex", flexDirection: "column" }}>
+                              <label className="form-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "6px" }}>
+                                <span>Tipo de actividad</span>
+                                <span style={{ fontSize: "0.73rem", fontWeight: 700, color: limiteAlcanzado ? "#d97706" : "var(--primary)" }}>
+                                  {actividadesActuales.length}/3
+                                </span>
+                              </label>
+                              <select
+                                className="input"
+                                value={actividadSeleccionada}
+                                onChange={(e) => setActividadSeleccionada(e.target.value)}
+                                disabled={limiteAlcanzado}
+                              >
+                                <option value="">Seleccione...</option>
+                                {opcionesEjercicios.map((item) => (
+                                  <option key={item._id} value={item._id}>{item.valor}</option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <div style={{ flex: "1.2 1 140px", minWidth: "130px", display: "flex", flexDirection: "column" }}>
+                              <label className="form-label">Frecuencia</label>
+                              <select
+                                className="input"
+                                value={frecuenciaSeleccionada}
+                                onChange={(e) => setFrecuenciaSeleccionada(e.target.value)}
+                                disabled={limiteAlcanzado}
+                              >
+                                <option value="">Seleccione...</option>
+                                {OPCIONES_FRECUENCIA_SEMANAL.map((dias) => (
+                                  <option key={dias} value={`${dias} ${dias === 1 ? "día" : "días"}/semana`}>
+                                    {dias} {dias === 1 ? "día" : "días"} de la semana
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+
+                            <button
+                              type="button"
+                              className="save-btn"
+                              disabled={!puedeAgregar}
+                              onClick={() => {
+                                if (!puedeAgregar) return;
+                                const cleanVal = String(actividadSeleccionada).split("|")[0];
+                                if (actividadesActuales.some((x) => String(x).split("|")[0] === cleanVal)) {
+                                  showError("Actividad duplicada", "Esta actividad ya fue agregada.");
+                                  return;
+                                }
+                                const entry = `${cleanVal}|${frecuenciaSeleccionada}`;
+                                setFormData((prev) => ({
+                                  ...prev,
+                                  habitosDeEjercicio: [...(prev.habitosDeEjercicio || []).filter(Boolean), entry]
+                                }));
+                                setActividadSeleccionada("");
+                                setFrecuenciaSeleccionada("");
+                              }}
+                              style={{
+                                margin: 0,
+                                padding: "0 14px",
+                                height: "40px",
+                                display: "inline-flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                gap: "6px",
+                                fontSize: "0.85rem",
+                                borderRadius: "8px",
+                                flexShrink: 0,
+                                opacity: puedeAgregar ? 1 : 0.45,
+                                cursor: puedeAgregar ? "pointer" : "not-allowed"
+                              }}
+                              title={limiteAlcanzado ? "Máximo 3 actividades permitidas" : "Agregar actividad"}
+                            >
+                              <FaPlus size={11} /> Agregar
+                            </button>
+                          </div>
+
+                          {limiteAlcanzado && (
+                            <span style={{ display: "block", fontSize: "0.74rem", color: "#d97706", marginTop: "0.35rem", fontWeight: 600 }}>
+                              Has alcanzado el máximo de 3 actividades. Elimina una para agregar otra.
+                            </span>
+                          )}
+
+                          {actividadesActuales.length > 0 && (
+                            <div style={{ display: "flex", flexWrap: "wrap", gap: "0.45rem", marginTop: "0.6rem" }}>
+                              {actividadesActuales.map((id, index) => {
+                                const [cleanId, freq] = String(id).split("|");
+                                const label = opcionesEjercicios.find((x) => x._id === cleanId)?.valor || cleanId;
+                                return (
+                                  <span
+                                    key={index}
+                                    className="glass-tag"
+                                    style={{
+                                      display: "inline-flex",
+                                      alignItems: "center",
+                                      gap: "6px",
+                                      padding: "4px 11px",
+                                      borderRadius: "16px",
+                                      background: "rgba(99, 102, 241, 0.08)",
+                                      border: "1px solid rgba(99, 102, 241, 0.2)",
+                                      fontSize: "0.8rem",
+                                      color: "var(--text-main)"
+                                    }}
+                                  >
+                                    <span>
+                                      <strong>{label}</strong>{freq ? ` • ${freq}` : ""}
+                                    </span>
+                                    <button
+                                      type="button"
+                                      className="tag-remove-btn"
+                                      onClick={() => setFormData((prev) => ({
+                                        ...prev,
+                                        habitosDeEjercicio: (prev.habitosDeEjercicio || []).filter((_, i) => i !== index)
+                                      }))}
+                                      style={{ fontSize: "1rem", lineHeight: "1", padding: 0, background: "none", border: "none", color: "var(--danger)", cursor: "pointer" }}
+                                      title="Eliminar"
+                                    >
+                                      ×
+                                    </button>
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                     <div className="col">
                       <label className="form-label">Alimentación</label>
                       <select name="alimentacion" className="input" value={antecedentesNoPatologicos.alimentacion} onChange={handleNoPatChange}>
@@ -2530,6 +2748,34 @@ const FormularioHistorial = () => {
                         ))}
                       </div>
                     )}
+                  </div>
+                </div>
+
+                <div className="clinical-form-section">
+                  <h3 className="clinical-section-title"><FaBullseye style={{ marginRight: "8px" }} /> Objetivos y Expectativas del Paciente</h3>
+                  <div className="clinical-grid-2">
+                    <div className="col">
+                      <label className="form-label">Objetivos del paciente</label>
+                      <textarea
+                        name="objetivosPaciente"
+                        className="textarea"
+                        placeholder="Describe los objetivos que busca alcanzar el paciente..."
+                        value={formData.objetivosPaciente || ""}
+                        onChange={handleInputChange}
+                        rows={4}
+                      />
+                    </div>
+                    <div className="col">
+                      <label className="form-label">Expectativas del paciente</label>
+                      <textarea
+                        name="expectativasPaciente"
+                        className="textarea"
+                        placeholder="Describe las expectativas del paciente respecto al tratamiento..."
+                        value={formData.expectativasPaciente || ""}
+                        onChange={handleInputChange}
+                        rows={4}
+                      />
+                    </div>
                   </div>
                 </div>
               </div>

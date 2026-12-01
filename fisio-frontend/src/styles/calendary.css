@@ -134,6 +134,14 @@
   border: 1px solid rgba(13, 148, 136, 0.25) !important;
 }
 
+/* Day with BOTH Patients Booked AND Admin Blocked Hours */
+.react-calendar__tile.blocked-paciente.has-admin-block {
+  background: linear-gradient(135deg, rgba(13, 148, 136, 0.14) 55%, rgba(239, 68, 68, 0.22) 55%) !important;
+  border: 1.5px solid rgba(239, 68, 68, 0.55) !important;
+  color: var(--text-main) !important;
+  font-weight: 700 !important;
+}
+
 /* Day blocked on Sundays permanently */
 .react-calendar__tile.sunday-blocked {
   background: rgba(239, 68, 68, 0.05) !important;

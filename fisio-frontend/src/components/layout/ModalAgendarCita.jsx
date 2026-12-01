@@ -35,8 +35,7 @@ export default function ModalAgendarCita({ paciente, onClose, onSaveSuccess = nu
 
   const allHours = [
     "08:00", "09:00", "10:00", "11:00", "12:00",
-    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00",
-    "20:00", "21:00", "22:00"
+    "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00"
   ];
 
   const toLocalISODate = (date) => {
@@ -101,7 +100,7 @@ export default function ModalAgendarCita({ paciente, onClose, onSaveSuccess = nu
     const bloqueadasPacientesFiltered = citaAReagendar && citaAReagendar.fechaCitaStr === iso
       ? bloqueadasPacientes.filter(h => h !== citaAReagendar.horaCita)
       : bloqueadasPacientes;
-    const bloqueadas = [...new Set([...bloqueadasAdmin, ...bloqueadasPacientesFiltered])];
+    const bloqueadas = [...new Set([...bloqueadasAdmin, ...bloqueadasPacientesFiltered])].filter((h) => allHours.includes(h));
     return bloqueadas.length >= allHours.length;
   };
 

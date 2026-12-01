@@ -29,10 +29,19 @@ const Antecedentes = () => {
         try {
           await api.post("/configuracion", { clave: "AntMed", descripcion: "Antecedentes Médicos" });
           await api.post("/configuracion", { clave: "AntFam", descripcion: "Antecedentes Familiares" });
+          await api.post("/configuracion", { clave: "AntEje", descripcion: "Ejercicios" });
           const resRetry = await api.get("/configuracion/confGen");
           list = resRetry.data?.configuraciones || [];
         } catch (err) {
           console.error("Error al auto-crear categorías:", err);
+        }
+      } else if (!list.some((c) => c.clave === "AntEje")) {
+        try {
+          await api.post("/configuracion", { clave: "AntEje", descripcion: "Ejercicios" });
+          const resRetry = await api.get("/configuracion/confGen");
+          list = resRetry.data?.configuraciones || [];
+        } catch (err) {
+          console.error("Error al auto-crear categoría Ejercicios:", err);
         }
       }
       
@@ -49,7 +58,8 @@ const Antecedentes = () => {
       setCargandoCategorias(true);
       await api.post("/configuracion", { clave: "AntMed", descripcion: "Antecedentes Médicos" });
       await api.post("/configuracion", { clave: "AntFam", descripcion: "Antecedentes Familiares" });
-      showSuccess("Categorías Inicializadas", "Se crearon los Antecedentes Médicos y Familiares correctamente.");
+      await api.post("/configuracion", { clave: "AntEje", descripcion: "Ejercicios" });
+      showSuccess("Categorías Inicializadas", "Se crearon Antecedentes Médicos, Familiares y Ejercicios correctamente.");
       cargarCategorias();
     } catch (err) {
       console.error(err);
@@ -140,7 +150,7 @@ const Antecedentes = () => {
                 onClick={inicializarCategorias}
                 style={{ width: "auto", margin: "0 auto", display: "inline-flex", alignItems: "center", gap: "0.5rem" }}
               >
-                <FaPlus size={12} /> Inicializar Categorías (Médicos y Familiares)
+                <FaPlus size={12} /> Inicializar Categorías (Médicos, Familiares y Ejercicios)
               </button>
             </div>
           ) : (
@@ -248,7 +258,7 @@ const Antecedentes = () => {
             <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
               <input
                 className="input"
-                placeholder="Registrar nuevo antecedente..."
+                placeholder={categoriaActual?.clave === "AntEje" ? "Registrar nuevo ejercicio..." : "Registrar nuevo antecedente..."}
                 value={nuevoItem}
                 onChange={(e) => setNuevoItem(e.target.value)}
                 onKeyDown={(e) => {
