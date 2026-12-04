@@ -166,11 +166,14 @@ export default function Header({
 
   const handleClearAll = async () => {
     const dismissible = notifications.filter(n => !isFixedNotification(n));
+    setNotifications(prev => prev.filter(n => isFixedNotification(n)));
     try {
       await Promise.all(dismissible.map(n => api.delete(`/notifications/${n._id}`)));
-      setNotifications(prev => prev.filter(n => isFixedNotification(n)));
     } catch (err) {
-      setNotifications(prev => prev.filter(n => isFixedNotification(n)));
+      console.error("Error al limpiar notificaciones:", err);
+    } finally {
+      // Volver a consultar al servidor para refrescar y recalcular las notificaciones de Notas SOAP pendientes
+      await fetchNotifications();
     }
   };
 

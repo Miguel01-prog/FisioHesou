@@ -703,14 +703,19 @@ export default function DashboardFisio() {
                   gap: "8px",
                   margin: 0
                 }}>
-                  <FiAlertCircle size={18} /> Pacientes Pendientes de Primera Nota SOAP ({pendingNotes.length})
+                  <FiAlertCircle size={18} /> Pacientes Pendientes de Nota SOAP ({pendingNotes.length})
                 </h3>
                 <span style={{ fontSize: "0.8rem", color: "var(--text-muted)", fontStyle: "italic" }}>
-                  Pacientes registrados que aún no tienen nota de evolución
+                  Pacientes con primera consulta o última sesión sin nota de evolución
                 </span>
               </div>
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(280px, 1fr))", gap: "0.75rem" }}>
-                {pendingNotes.map(pn => (
+                {pendingNotes.map(pn => {
+                  const esSeguimiento = pn.motivoPendiente === "seguimiento";
+                  const fechaCitaFmt = pn.ultimaCitaFechaStr
+                    ? pn.ultimaCitaFechaStr.split("-").reverse().join("/")
+                    : "";
+                  return (
                   <div key={pn._id || pn.identificadorPaciente} style={{
                     display: "flex",
                     flexDirection: "column",
@@ -722,15 +727,27 @@ export default function DashboardFisio() {
                     gap: "0.5rem"
                   }}>
                     <div>
-                      <div style={{ fontWeight: "700", color: "var(--text-main)", fontSize: "0.95rem", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+                      <div style={{ fontWeight: "700", color: "var(--text-main)", fontSize: "0.95rem", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                         <span>{pn.nombres} {pn.apellidoPaterno} {pn.apellidoMaterno || ''}</span>
-                        <span style={{ fontSize: "0.75rem", background: "rgba(239, 68, 68, 0.1)", color: "var(--danger)", padding: "2px 8px", borderRadius: "12px", fontWeight: "600" }}>
-                          Sin Nota
+                        <span style={{
+                          fontSize: "0.72rem",
+                          background: esSeguimiento ? "rgba(245, 158, 11, 0.14)" : "rgba(239, 68, 68, 0.1)",
+                          color: esSeguimiento ? "#d97706" : "var(--danger)",
+                          padding: "2px 8px",
+                          borderRadius: "12px",
+                          fontWeight: "600"
+                        }}>
+                          {esSeguimiento ? "Seguimiento sin nota" : "Sin 1ª Nota"}
                         </span>
                       </div>
-                      <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px", display: "flex", alignItems: "center", gap: "6px" }}>
+                      <div style={{ fontSize: "0.8rem", color: "var(--text-muted)", marginTop: "4px", display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                         <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}><FaPhoneAlt size={10} /> {pn.telefono || 'Sin teléfono'}</span> <span>|</span> {pn.edad ? `${pn.edad} años` : 'Sin edad'}
                       </div>
+                      {esSeguimiento && fechaCitaFmt && (
+                        <div style={{ fontSize: "0.76rem", color: "#d97706", marginTop: "4px", fontWeight: "600" }}>
+                          Última cita: {fechaCitaFmt}{pn.ultimaCitaHora ? ` (${pn.ultimaCitaHora})` : ""}
+                        </div>
+                      )}
                     </div>
                     <div style={{ display: "flex", gap: "0.5rem", marginTop: "4px" }}>
                       <button
@@ -769,7 +786,8 @@ export default function DashboardFisio() {
                       </button>
                     </div>
                   </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

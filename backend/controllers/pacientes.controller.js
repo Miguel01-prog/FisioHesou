@@ -50,6 +50,11 @@ export const obtenerTodosPacientes = async (req, res) => {
 
 export const obtenerPacientesSinNota = async (req, res) => {
   try {
+    // Las alertas de notas SOAP pendientes aplican únicamente al perfil de fisioterapia
+    if (req.user.role !== 'fisioterapeuta' && req.user.role !== 'superadmin') {
+      return res.json({ ok: true, count: 0, pacientes: [] });
+    }
+
     const roleFilter = req.user.role === 'superadmin' ? {} : {
       $or: [
         { clientId: req.user.clientId },
@@ -58,57 +63,7 @@ export const obtenerPacientesSinNota = async (req, res) => {
       ]
     };
 
-    const filter = { ...roleFilter };
-    
-    if (req.user.role === 'fisioterapeuta') {
-      filter.area = { $in: ['fisioterapia', 'fisioterapeuta'] };
-    } else if (req.user.role === 'nutriologa') {
-      filter.area = { $in: ['nutriologa', 'nutricion', 'nutriología'] };
-    }
-
-    // 1. Obtener pacientes asignados al área
-    const pacientes = await Paciente.find(filter).sort({ fechaRegistro: -1 });
-
-    // 2. Obtener identificadores de pacientes que SÍ TIENEN Historial Clínico registrado
-    const historiales = await HistorialPacientes.find(roleFilter, { identificadorPaciente: 1 });
-    const historialesSet = new Set(
-      historiales
-        .map(h => h.identificadorPaciente)
-        .filter(id => id && String(id).trim() !== "")
-        .map(id => String(id).trim())
-    );
-
-    // 3. Obtener identificadores de pacientes que SÍ TIENEN Nota SOAP válida con contenido
-    const notas = await Nota.find(roleFilter);
-    const notasSet = new Set();
-    notas.forEach(n => {
-      if (!n.identificadorPaciente) return;
-      const hasContenido = Boolean(
-        n.contenidoNota && 
-        n.contenidoNota.trim() !== "" && 
-        n.contenidoNota !== "Nota de evolución y seguimiento clínico" &&
-        n.contenidoNota !== "Nota de seguimiento clínico sin observaciones"
-      );
-      const hasSOAP = Boolean(
-        (n.S && n.S.trim() !== "") ||
-        (n.O && n.O.trim() !== "") ||
-        (n.A && n.A.trim() !== "") ||
-        (n.P && n.P.trim() !== "")
-      );
-      if (hasContenido || hasSOAP) {
-        notasSet.add(String(n.identificadorPaciente).trim());
-      }
-    });
-
-    // 4. Filtrar: Mostrar UNICAMENTE pacientes que tienen Historial Clínico Y NO tienen Nota SOAP
-    const pacientesSinNota = pacientes.filter(p => {
-      if (!p.identificadorPaciente) return false;
-      const idStr = String(p.identificadorPaciente).trim();
-      const tieneHistorial = historialesSet.has(idStr);
-      const tieneNota = notasSet.has(idStr);
-      return tieneHistorial && !tieneNota;
-    });
-
+    const pacientesSinNota = await getFisioPacientesPendientesSOAP(roleFilter);
     res.json({ ok: true, count: pacientesSinNota.length, pacientes: pacientesSinNota });
   } catch (err) {
     console.error("Error al obtener pacientes sin nota:", err);

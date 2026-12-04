@@ -1,31 +1,11 @@
 import Notification from "../models/notification.model.js";
-import Paciente from "../models/pacientes.model.js";
-import HistorialPacientes from "../models/historial-pacientes.model.js";
-import Nota from "../models/notas.model.js";
+import {
+  getFisioPacientesPendientesSOAP,
+  formatFechaDDMMYYYY
+} from "../utils/pendingSoapHelper.js";
 
-const isNotaValida = (n) => {
-  if (!n) return false;
-  const hasContenido = Boolean(
-    n.contenidoNota &&
-      n.contenidoNota.trim() !== "" &&
-      n.contenidoNota !== "Nota de evolución y seguimiento clínico" &&
-      n.contenidoNota !== "Nota de seguimiento clínico sin observaciones"
-  );
-  const hasSOAP = Boolean(
-    (n.S && n.S.trim() !== "") ||
-      (n.O && n.O.trim() !== "") ||
-      (n.A && n.A.trim() !== "") ||
-      (n.P && n.P.trim() !== "")
-  );
-  return hasContenido || hasSOAP;
-};
-
-const checkAndGeneratePendingSoapNotifications = async (area, clientId) => {
+const checkAndGeneratePendingSoapNotifications = async (clientId) => {
   try {
-    const areasABuscar = (area === "fisioterapeuta" || area === "fisioterapia")
-      ? ["fisioterapia", "fisioterapeuta"]
-      : ["nutriologa", "nutricion", "nutriología"];
-
     const clientMatch = {
       $or: [
         { clientId },
@@ -34,76 +14,73 @@ const checkAndGeneratePendingSoapNotifications = async (area, clientId) => {
       ]
     };
 
-    const targetArea = (area === "fisioterapeuta" || area === "fisioterapia") ? "fisioterapeuta" : "nutriologa";
+    const targetArea = "fisioterapeuta";
 
-    // 1. Ejecutar las consultas en paralelo con .lean() y solo campos necesarios
-    const [pacientes, historiales, notas, existingSoapNotifs] = await Promise.all([
-      Paciente.find({ ...clientMatch, area: { $in: areasABuscar } }, { identificadorPaciente: 1, nombres: 1, apellidoPaterno: 1, apellidos: 1 }).lean(),
-      HistorialPacientes.find(clientMatch, { identificadorPaciente: 1 }).lean(),
-      Nota.find(clientMatch, { identificadorPaciente: 1, contenidoNota: 1, S: 1, O: 1, A: 1, P: 1 }).lean(),
-      Notification.find({ type: "pending_soap", area: targetArea, clientId }).lean()
+    const [pendientes, existingSoapNotifs] = await Promise.all([
+      getFisioPacientesPendientesSOAP(clientMatch),
+      Notification.find({ type: "pending_soap", clientId }).lean()
     ]);
 
-    const historialesSet = new Set(
-      historiales
-        .map((h) => h.identificadorPaciente)
-        .filter((id) => id && String(id).trim() !== "")
-        .map((id) => String(id).trim())
-    );
-
-    const notasValidasSet = new Set();
-    notas.forEach((n) => {
-      if (n.identificadorPaciente && isNotaValida(n)) {
-        notasValidasSet.add(String(n.identificadorPaciente).trim());
-      }
-    });
-
     const existingMap = new Map();
-    existingSoapNotifs.forEach((n) => {
-      if (n.identificadorPaciente) existingMap.set(String(n.identificadorPaciente).trim(), n);
-    });
-
-    const idsSinNota = new Set();
-    const toInsert = [];
     const toDeleteIds = [];
-
-    for (const pac of pacientes) {
-      if (!pac.identificadorPaciente) continue;
-      const idStr = String(pac.identificadorPaciente).trim();
-      const tieneHistorial = historialesSet.has(idStr);
-      const tieneNotaValida = notasValidasSet.has(idStr);
-
-      if (tieneHistorial && !tieneNotaValida) {
-        idsSinNota.add(idStr);
-        if (!existingMap.has(idStr)) {
-          const nombreCompleto = `${pac.nombres || ""} ${pac.apellidoPaterno || pac.apellidos || ""}`.trim();
-          toInsert.push({
-            title: "Nota SOAP Pendiente",
-            description: `El paciente ${nombreCompleto} cuenta con expediente pero aún no tiene nota SOAP.`,
-            area: targetArea,
-            type: "pending_soap",
-            identificadorPaciente: idStr,
-            clientId
-          });
-        }
+    for (const n of existingSoapNotifs) {
+      // Limpiar cualquier pending_soap que no sea de fisioterapia
+      if (n.area !== targetArea) {
+        toDeleteIds.push(n._id);
+        continue;
+      }
+      const key = n.identificadorPaciente ? String(n.identificadorPaciente).trim() : "";
+      if (!key || existingMap.has(key)) {
+        toDeleteIds.push(n._id);
       } else {
-        const notifExiste = existingMap.get(idStr);
-        if (notifExiste) {
-          toDeleteIds.push(notifExiste._id);
-        }
+        existingMap.set(key, n);
       }
     }
 
-    // Identificar notificaciones huérfanas de pacientes que ya tienen nota o fueron eliminados
-    for (const notif of existingSoapNotifs) {
-      const idStr = notif.identificadorPaciente ? String(notif.identificadorPaciente).trim() : "";
-      if (!idStr || !idsSinNota.has(idStr)) {
+    const idsPendientes = new Set();
+    const toInsert = [];
+    const toUpdateOps = [];
+
+    for (const pac of pendientes) {
+      const idStr = String(pac.identificadorPaciente).trim();
+      idsPendientes.add(idStr);
+
+      const nombreCompleto = `${pac.nombres || ""} ${pac.apellidoPaterno || pac.apellidos || ""}`.trim();
+      const esSeguimiento = pac.motivoPendiente === "seguimiento";
+      const fechaFmt = formatFechaDDMMYYYY(pac.ultimaCitaFechaStr);
+      const title = esSeguimiento ? "Nota SOAP de Seguimiento Pendiente" : "Nota SOAP Pendiente";
+      const description = esSeguimiento
+        ? `El paciente ${nombreCompleto} tuvo su última cita el ${fechaFmt}${pac.ultimaCitaHora ? ` (${pac.ultimaCitaHora})` : ""} y aún no tiene nota SOAP.`
+        : `El paciente ${nombreCompleto} cuenta con expediente pero aún no tiene nota SOAP.`;
+
+      const existing = existingMap.get(idStr);
+      if (!existing) {
+        toInsert.push({
+          title,
+          description,
+          area: targetArea,
+          type: "pending_soap",
+          identificadorPaciente: idStr,
+          clientId
+        });
+      } else if (existing.title !== title || existing.description !== description || (existing.descartadoPor && existing.descartadoPor.length > 0)) {
+        toUpdateOps.push(
+          Notification.updateOne(
+            { _id: existing._id },
+            { $set: { title, description, descartadoPor: [], createdAt: new Date() } }
+          )
+        );
+      }
+    }
+
+    // Eliminar notificaciones de pacientes que ya completaron su nota o fueron eliminados
+    for (const [idStr, notif] of existingMap.entries()) {
+      if (!idsPendientes.has(idStr)) {
         toDeleteIds.push(notif._id);
       }
     }
 
-    // 2. Operaciones por lote únicas (cero consultas en bucle)
-    const ops = [];
+    const ops = [...toUpdateOps];
     if (toInsert.length > 0) {
       ops.push(Notification.insertMany(toInsert));
     }
@@ -136,15 +113,13 @@ export const obtenerNotificaciones = async (req, res) => {
       // Recepción ve todos los movimientos de citas y pagos de la clínica, SIN notas SOAP
       areasABuscar = ["fisioterapia", "fisioterapeuta", "nutriologa", "nutricion", "nutriología", "general", "recepcionista", "recepcion"];
     } else if (isFisio) {
-      // Fisioterapeuta ve citas, cobros y notas SOAP de fisioterapia
+      // Fisioterapeuta ve citas, cobros y notas SOAP (1ª consulta y última cita sin nota) de fisioterapia
       areasABuscar = ["fisioterapia", "fisioterapeuta", "general"];
       typesAllowed.push("pending_soap");
-      await checkAndGeneratePendingSoapNotifications("fisioterapeuta", clientId);
+      await checkAndGeneratePendingSoapNotifications(clientId);
     } else if (isNutri) {
-      // Nutrióloga ve citas, cobros y notas SOAP de nutrición
+      // Nutrióloga ve citas y cobros de nutrición (las notificaciones de nota SOAP son solo para fisioterapia)
       areasABuscar = ["nutriologa", "nutricion", "nutriología", "general"];
-      typesAllowed.push("pending_soap");
-      await checkAndGeneratePendingSoapNotifications("nutriologa", clientId);
     } else {
       areasABuscar = ["general", area];
     }
@@ -154,7 +129,10 @@ export const obtenerNotificaciones = async (req, res) => {
       clientId,
       area: { $in: areasABuscar },
       type: { $in: typesAllowed },
-      descartadoPor: { $nin: discardCheck }
+      $or: [
+        { type: "pending_soap" },
+        { descartadoPor: { $nin: discardCheck } }
+      ]
     }).sort({ createdAt: -1 });
 
     res.status(200).json({ ok: true, notifications });
@@ -173,6 +151,15 @@ export const eliminarNotificacion = async (req, res) => {
     const notif = await Notification.findOne({ _id: id, clientId });
     if (!notif) {
       return res.status(404).json({ ok: false, message: "Notificación no encontrada" });
+    }
+
+    // Las notificaciones de Nota SOAP pendiente no se descartan manualmente; solo desaparecen al registrar la nota
+    if (notif.type === "pending_soap") {
+      return res.status(200).json({
+        ok: true,
+        preserved: true,
+        message: "La notificación de Nota SOAP pendiente permanece activa hasta registrar la nota"
+      });
     }
 
     const toAdd = [userIdStr, userRole].filter(Boolean);

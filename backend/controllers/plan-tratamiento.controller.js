@@ -2,12 +2,14 @@ import PlanTratamiento from "../models/plan-tratamiento.model.js";
 
 export const crearPlan = async (req, res) => {
     try {
-        const { identificadorPaciente, notasGenerales, ejercicios } = req.body;
+        const { identificadorPaciente, notasGenerales, ejercicios, planOrigenId } = req.body;
         
         const nuevoPlan = new PlanTratamiento({
             identificadorPaciente,
             notasGenerales,
             ejercicios,
+            planOrigenId: planOrigenId || null,
+            fechaCreacion: new Date(),
             clientId: req.user.clientId
         });
 
@@ -53,20 +55,29 @@ export const actualizarPlan = async (req, res) => {
     try {
         const { id } = req.params;
         const { notasGenerales, ejercicios } = req.body;
-        
-        const planActualizado = await PlanTratamiento.findOneAndUpdate(
-            { _id: id, clientId: req.user.clientId },
-            { notasGenerales, ejercicios },
-            { new: true }
-        ).populate("ejercicios.ejercicio");
-        
-        if (!planActualizado) {
+
+        // No sobrescribir el plan histórico: buscar el original y crear un nuevo registro versionado
+        const planOriginal = await PlanTratamiento.findOne({ _id: id, clientId: req.user.clientId }).lean();
+        if (!planOriginal) {
             return res.status(404).json({ ok: false, msg: "Plan no encontrado" });
         }
-        
-        res.json({ ok: true, plan: planActualizado });
+
+        const nuevoPlan = new PlanTratamiento({
+            identificadorPaciente: planOriginal.identificadorPaciente,
+            notasGenerales: notasGenerales !== undefined ? notasGenerales : planOriginal.notasGenerales,
+            ejercicios: Array.isArray(ejercicios) ? ejercicios : planOriginal.ejercicios,
+            planOrigenId: planOriginal._id,
+            fechaCreacion: new Date(),
+            estado: "Activo",
+            clientId: req.user.clientId
+        });
+
+        const planGuardado = await nuevoPlan.save();
+        const planPopulado = await PlanTratamiento.findById(planGuardado._id).populate("ejercicios.ejercicio");
+
+        res.status(201).json({ ok: true, plan: planPopulado, creadoComoNuevo: true });
     } catch (error) {
-        console.error("Error al actualizar el plan:", error);
-        res.status(500).json({ ok: false, error: "Error al actualizar el plan de tratamiento" });
+        console.error("Error al generar nueva versión del plan:", error);
+        res.status(500).json({ ok: false, error: "Error al generar nueva versión del plan de tratamiento" });
     }
 };
