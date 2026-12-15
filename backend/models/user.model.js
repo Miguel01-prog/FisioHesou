@@ -10,7 +10,8 @@ const userSchema = new mongoose.Schema({
     required: true 
   },
   clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', default: null },
-  signature: { type: String, default: "" }
+  signature: { type: String, default: "" },
+  ocultarEnAgenda: { type: Boolean, default: false }
 });
 
 export default mongoose.model('User', userSchema);

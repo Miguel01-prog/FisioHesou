@@ -166,13 +166,27 @@ export default function ListaPacientes() {
   const obtenerPacientes = async () => {
     try {
       const { data } = await api.get("/pacientes");
-      setPacientes(data);
-      localStorage.setItem("listaPacientes", JSON.stringify(data));
+      const rawList = Array.isArray(data) ? data : [];
+      const currentRole = (user?.role || user?.rol || "").toLowerCase();
+
+      // Fisioterapia y Nutrición no comparten pacientes
+      const listByRole = rawList.filter((p) => {
+        const pArea = String(p.area || "").toLowerCase();
+        if (currentRole === "nutriologa") return pArea.includes("nutri");
+        if (currentRole === "fisioterapeuta") return !pArea.includes("nutri");
+        return true;
+      });
+
+      setPacientes(listByRole);
+      localStorage.setItem("listaPacientes", JSON.stringify(rawList));
       // Seleccionar el primer paciente por defecto al inicio para la vista de escritorio
-      if (data && data.length > 0) {
-        setSelectedPaciente(data[0]);
-        setSuscripcionPaciente(data[0].suscripcion || null);
-        localStorage.setItem("dataPaciente", JSON.stringify(data[0]));
+      if (listByRole.length > 0) {
+        setSelectedPaciente(listByRole[0]);
+        setSuscripcionPaciente(listByRole[0].suscripcion || null);
+        localStorage.setItem("dataPaciente", JSON.stringify(listByRole[0]));
+      } else {
+        setSelectedPaciente(null);
+        setSuscripcionPaciente(null);
       }
     } catch (error) {
       console.error("Error al cargar pacientes:", error);

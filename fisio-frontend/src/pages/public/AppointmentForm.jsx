@@ -206,7 +206,23 @@ export default function AppointmentForm() {
 
     } catch (err) {
       console.error(err);
-      showError("Error", "No se pudo guardar la cita. Intenta nuevamente.");
+      const errMsg = err?.response?.data?.message || "No se pudo guardar la cita. Intenta nuevamente.";
+      if (err?.response?.status === 409 && tipoConsulta && clinic) {
+        try {
+          const { data: freshBlocks } = await api.get(`/horarios/${tipoConsulta}?clientId=${clinic._id}`);
+          setBlockedDatesAdmin(freshBlocks.blockedDatesAdmin || []);
+          setBlockedHoursAdmin(freshBlocks.blockedHoursAdmin || {});
+          setBlockedNotesAdmin(freshBlocks.blockedNotesAdmin || {});
+          setBlockedDatesPaciente(freshBlocks.blockedDatesPaciente || []);
+          setBlockedHoursCitas(freshBlocks.blockedHoursCitas || {});
+          setSelectedHour(null);
+        } catch {
+          // ignore refresh error
+        }
+        showError("Horario no disponible", errMsg);
+      } else {
+        showError("Error", errMsg);
+      }
     } finally {
       setSavingCita(false);
     }

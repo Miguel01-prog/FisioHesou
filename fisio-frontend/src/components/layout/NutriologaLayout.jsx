@@ -37,7 +37,7 @@ export default function NutriologaLayout() {
 
         {/* 🧱 Dynamic main content body */}
         <main className="layout-content-view">
-          {location.pathname !== '/nutriologa' && location.pathname !== '/nutriologa/' && (
+          {location.pathname !== '/nutriologa' && location.pathname !== '/nutriologa/' && location.pathname !== '/nutriologa/agenda' && (
             <div className="layout-back-btn-container">
               <button 
                 className="back-generic-btn"

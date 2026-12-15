@@ -1,3 +1,4 @@
+import mongoose from "mongoose";
 import Notification from "../models/notification.model.js";
 import {
   getFisioPacientesPendientesSOAP,
@@ -109,31 +110,41 @@ export const obtenerNotificaciones = async (req, res) => {
     let areasABuscar = [];
     let typesAllowed = ["new_appointment", "cancelled_appointment", "payment_movement"];
 
-    if (isReception) {
-      // Recepción ve todos los movimientos de citas y pagos de la clínica, SIN notas SOAP
-      areasABuscar = ["fisioterapia", "fisioterapeuta", "nutriologa", "nutricion", "nutriología", "general", "recepcionista", "recepcion"];
-    } else if (isFisio) {
-      // Fisioterapeuta ve citas, cobros y notas SOAP (1ª consulta y última cita sin nota) de fisioterapia
-      areasABuscar = ["fisioterapia", "fisioterapeuta", "general"];
-      typesAllowed.push("pending_soap");
-      await checkAndGeneratePendingSoapNotifications(clientId);
-    } else if (isNutri) {
-      // Nutrióloga ve citas y cobros de nutrición (las notificaciones de nota SOAP son solo para fisioterapia)
-      areasABuscar = ["nutriologa", "nutricion", "nutriología", "general"];
-    } else {
-      areasABuscar = ["general", area];
-    }
-
-    const discardCheck = [userIdStr, userRole].filter(Boolean);
-    const notifications = await Notification.find({
+    const queryFilter = {
       clientId,
       area: { $in: areasABuscar },
-      type: { $in: typesAllowed },
-      $or: [
-        { type: "pending_soap" },
-        { descartadoPor: { $nin: discardCheck } }
-      ]
-    }).sort({ createdAt: -1 });
+      type: { $in: typesAllowed }
+    };
+
+    if (isReception) {
+      // Recepción ve todos los movimientos de citas y pagos de la clínica, SIN notas SOAP
+      queryFilter.area = { $in: ["fisioterapia", "fisioterapeuta", "nutriologa", "nutricion", "nutriología", "general", "recepcionista", "recepcion"] };
+    } else if (isFisio) {
+      // Fisioterapeuta ve citas, cobros y notas SOAP (1ª consulta y última cita sin nota) de fisioterapia
+      queryFilter.area = { $in: ["fisioterapia", "fisioterapeuta", "general"] };
+      typesAllowed.push("pending_soap");
+      queryFilter.type = { $in: typesAllowed };
+      await checkAndGeneratePendingSoapNotifications(clientId);
+    } else if (isNutri) {
+      // Nutrición: únicamente notificaciones de citas agendadas asignadas a su propio usuario y perfil
+      queryFilter.area = { $in: ["nutriologa", "nutricion", "nutriología"] };
+      queryFilter.type = { $in: ["new_appointment"] };
+      if (userIdStr && mongoose.Types.ObjectId.isValid(userIdStr)) {
+        queryFilter.especialistaId = new mongoose.Types.ObjectId(userIdStr);
+      } else {
+        return res.status(200).json({ ok: true, notifications: [] });
+      }
+    } else {
+      queryFilter.area = { $in: ["general", area] };
+    }
+
+    const discardCheck = userIdStr ? [userIdStr] : [userRole].filter(Boolean);
+    queryFilter.$or = [
+      { type: "pending_soap" },
+      { descartadoPor: { $nin: discardCheck } }
+    ];
+
+    const notifications = await Notification.find(queryFilter).sort({ createdAt: -1 });
 
     res.status(200).json({ ok: true, notifications });
   } catch (err) {
@@ -162,7 +173,7 @@ export const eliminarNotificacion = async (req, res) => {
       });
     }
 
-    const toAdd = [userIdStr, userRole].filter(Boolean);
+    const toAdd = userIdStr ? [userIdStr] : [userRole].filter(Boolean);
     await Notification.updateOne(
       { _id: id, clientId },
       { $addToSet: { descartadoPor: { $each: toAdd } } }

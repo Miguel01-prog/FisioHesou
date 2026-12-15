@@ -91,8 +91,11 @@ export default function Sidebar({
             ]
           }
         ];
-      case 'fisioterapeuta':
-      case 'nutriologa': {
+      case 'nutriologa':
+        return [
+          { label: 'Citas', icon: <FiCalendar />, path: '/nutriologa/agenda' }
+        ];
+      case 'fisioterapeuta': {
         const items = [
           { label: 'Dashboard', icon: <FiGrid />, path: `/${role}` }
         ];

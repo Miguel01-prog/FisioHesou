@@ -82,6 +82,7 @@ export default function AgendaCitas() {
   const [rawBlockedDatesAdmin, setRawBlockedDatesAdmin] = useState([]);
   const [rawBlockedHoursAdmin, setRawBlockedHoursAdmin] = useState({});
   const [rawBlockedNotesAdmin, setRawBlockedNotesAdmin] = useState({});
+  const [occupiedSlotsByDate, setOccupiedSlotsByDate] = useState({});
   const [bloqueosPorArea, setBloqueosPorArea] = useState({
     fisioterapia: { dates: [], hours: {}, notes: {} },
     nutricion: { dates: [], hours: {}, notes: {} }
@@ -195,6 +196,7 @@ export default function AgendaCitas() {
               notes: nutriData.blockedNotesAdmin || {}
             }
           });
+          setOccupiedSlotsByDate(fisioData.occupiedSlotsByDate || nutriData.occupiedSlotsByDate || {});
         } catch (errHorarios) {
           console.error("Error al obtener bloqueos de horarios por área:", errHorarios);
         }
@@ -204,6 +206,7 @@ export default function AgendaCitas() {
           setRawBlockedDatesAdmin(horariosData.blockedDatesAdmin || []);
           setRawBlockedHoursAdmin(horariosData.blockedHoursAdmin || {});
           setRawBlockedNotesAdmin(horariosData.blockedNotesAdmin || {});
+          setOccupiedSlotsByDate(horariosData.occupiedSlotsByDate || {});
         } catch (errHorarios) {
           console.error("Error al obtener bloqueos de horario en agenda:", errHorarios);
         }
@@ -614,7 +617,7 @@ export default function AgendaCitas() {
     return isHourMatch(horas, hora);
   };
 
-  const getSlotBlockInfo = (dateIso, hora) => {
+  const getSlotBlockInfo = (dateIso, hora, citasEnHora = []) => {
     const isSunday = new Date(dateIso + "T00:00:00").getDay() === 0;
     if (user?.client?.blockSundays && isSunday) {
       return {
@@ -624,6 +627,39 @@ export default function AgendaCitas() {
         label: "Domingo bloqueado",
         shortLabel: "Domingo",
         note: ""
+      };
+    }
+
+    // Si el horario no muestra cita en esta vista, verificar si está ocupado por otro perfil/área de la clínica
+    const crossOccupied =
+      citasEnHora.length === 0
+        ? (occupiedSlotsByDate[dateIso] || []).find((slot) => isHourMatch([slot.hora], hora))
+        : null;
+
+    if (crossOccupied) {
+      const areaLabel =
+        crossOccupied.area === "nutricion"
+          ? "Nutrición"
+          : crossOccupied.area === "fisioterapia"
+            ? "Fisioterapia"
+            : "Otra agenda";
+      const espNombre = (crossOccupied.especialistaNombre || "").trim();
+      const shortEsp = espNombre ? espNombre.split(/\s+/).slice(0, 2).join(" ") : "";
+      const shortLabel =
+        shortEsp ||
+        (crossOccupied.area === "nutricion"
+          ? "Nutrición"
+          : crossOccupied.area === "fisioterapia"
+            ? "Fisioterapia"
+            : "Ocupado");
+      return {
+        isBlocked: true,
+        isClickDisabled: true,
+        isCrossOccupied: true,
+        blockedAreas: [areaLabel],
+        label: espNombre ? `Ocupado • Atiende: ${espNombre}` : `Ocupado (${areaLabel})`,
+        shortLabel,
+        note: espNombre ? areaLabel : ""
       };
     }
 
@@ -2075,10 +2111,10 @@ export default function AgendaCitas() {
                           {HORAS_GCAL.map((hora) => {
                             const activeDateIso = selectedDay || hoyStr;
                             const citasEnHora = getCitasEnSlot(activeDateIso, hora);
-                            const slotBlock = getSlotBlockInfo(activeDateIso, hora);
+                            const slotBlock = getSlotBlockInfo(activeDateIso, hora, citasEnHora);
                             const isSlotBlocked = slotBlock.isBlocked;
                             const isPastSlot = activeDateIso < hoyStr || (activeDateIso === hoyStr && isHourPassed(hora, activeDateIso));
-                            const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot;
+                            const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot && citasEnHora.length === 0;
 
                             return (
                               <div
@@ -2281,10 +2317,10 @@ export default function AgendaCitas() {
                               {/* 12 Slots por hora (08:00 a 19:00) */}
                               {HORAS_GCAL.map((hora) => {
                                 const citasEnHora = getCitasEnSlot(day.iso, hora);
-                                const slotBlock = getSlotBlockInfo(day.iso, hora);
+                                const slotBlock = getSlotBlockInfo(day.iso, hora, citasEnHora);
                                 const isSlotBlocked = slotBlock.isBlocked;
                                 const isPastSlot = day.isPast || (day.isToday && isHourPassed(hora, day.iso));
-                                const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot;
+                                const canClickSlot = !slotBlock.isClickDisabled && !isPastSlot && citasEnHora.length === 0;
 
                                 return (
                                   <div

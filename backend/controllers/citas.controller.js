@@ -3,6 +3,7 @@ import Paciente from "../models/pacientes.model.js";
 import SuscripcionPaciente from "../models/suscripcion-paciente.model.js";
 import crypto from "crypto";
 import Notification from "../models/notification.model.js";
+import User from "../models/user.model.js";
 
 
 function getHoursUntilAppointment(fechaCitaStr, horaCita) {
@@ -42,14 +43,159 @@ function generarIdentificadorPaciente(nombres, apellidos, telefono) {
   return crypto.createHash("sha256").update(base).digest("hex").slice(0, 10);
 }
 
+// Normaliza una hora (ej. "8:00", "08:00", "3:00 PM") a "HH:MM" para evitar traslapes por formato
+function normalizeHourStr(horaStr = "") {
+  if (!horaStr) return "";
+  const clean = String(horaStr).trim();
+  const match = clean.match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return clean;
+  let h = parseInt(match[1], 10);
+  const m = parseInt(match[2], 10);
+  const upper = clean.toUpperCase();
+  if (upper.includes("PM") && h < 12) h += 12;
+  if (upper.includes("AM") && h === 12) h = 0;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
+function getAreaLabel(areaStr = "") {
+  const lower = String(areaStr || "").toLowerCase();
+  if (lower.includes("nutri")) return "Nutrición";
+  if (lower.includes("fisio")) return "Fisioterapia";
+  return areaStr || "otra agenda";
+}
+
+function getAreaRole(areaStr = "") {
+  const lower = String(areaStr || "").toLowerCase();
+  if (lower.includes("nutri")) return "nutriologa";
+  if (lower.includes("fisio")) return "fisioterapeuta";
+  return "";
+}
+
+// Resuelve el especialista real (nunca un usuario de recepción/admin como "Admin Hesou")
+async function resolverEspecialistaCita({ clientId, area, especialistaId, especialistaNombre, reqUser = null }) {
+  const targetRole = getAreaRole(area);
+  const clinicUsers = clientId
+    ? await User.find({ clientId }).select("_id name role ocultarEnAgenda").lean()
+    : [];
+
+  const nonSpecialistNames = new Set();
+  const userById = new Map();
+  const areaSpecialists = [];
+
+  clinicUsers.forEach((u) => {
+    userById.set(String(u._id), u);
+    const roleLower = String(u.role || "").toLowerCase();
+    const nameClean = (u.name || "").trim();
+    if (roleLower === targetRole && nameClean && !u.ocultarEnAgenda) {
+      areaSpecialists.push(u);
+    }
+    if (roleLower !== "fisioterapeuta" && roleLower !== "nutriologa" && nameClean) {
+      nonSpecialistNames.add(nameClean.toLowerCase());
+    }
+  });
+
+  const isValidName = (name = "") => {
+    const clean = String(name || "").trim();
+    if (!clean) return false;
+    if (nonSpecialistNames.has(clean.toLowerCase())) return false;
+    if (/^(admin|recepci[oó]n)/i.test(clean)) return false;
+    return true;
+  };
+
+  // 1. Si viene un especialistaId que corresponde a un especialista real
+  if (especialistaId) {
+    const matched = userById.get(String(especialistaId));
+    const r = String(matched?.role || "").toLowerCase();
+    if (matched && (r === "fisioterapeuta" || r === "nutriologa")) {
+      return { especialistaId: matched._id, especialistaNombre: (matched.name || "").trim() };
+    }
+  }
+
+  // 2. Si el usuario autenticado es especialista del área
+  const reqRole = String(reqUser?.role || "").toLowerCase();
+  if (reqUser && (reqRole === "fisioterapeuta" || reqRole === "nutriologa")) {
+    const reqName = (reqUser.name || reqUser.nombre || "").trim();
+    if (!targetRole || reqRole === targetRole) {
+      return {
+        especialistaId: reqUser._id || reqUser.id || undefined,
+        especialistaNombre: reqName
+      };
+    }
+  }
+
+  // 3. Si viene un nombre válido de especialista
+  if (isValidName(especialistaNombre)) {
+    const cleanName = String(especialistaNombre).trim();
+    const matchedByName = areaSpecialists.find((u) => (u.name || "").trim().toLowerCase() === cleanName.toLowerCase());
+    return {
+      especialistaId: matchedByName?._id || undefined,
+      especialistaNombre: matchedByName ? matchedByName.name.trim() : cleanName
+    };
+  }
+
+  // 4. Fallback al especialista principal del área en la clínica
+  if (areaSpecialists.length > 0) {
+    const chosen = areaSpecialists[areaSpecialists.length - 1];
+    return { especialistaId: chosen._id, especialistaNombre: (chosen.name || "").trim() };
+  }
+
+  return { especialistaId: undefined, especialistaNombre: "" };
+}
+
+// Verifica si ya existe una cita activa en la misma fecha y hora en CUALQUIER perfil/área de la clínica
+async function buscarConflictoHorario({ clientId, fechaCitaStr, horaCita, excludeCitaId = null }) {
+  if (!clientId || !fechaCitaStr || !horaCita) return null;
+  const targetNorm = normalizeHourStr(horaCita);
+  const filtro = {
+    clientId,
+    fechaCitaStr: String(fechaCitaStr).substring(0, 10),
+    estado: { $ne: "Cancelado" }
+  };
+  if (excludeCitaId) {
+    filtro._id = { $ne: excludeCitaId };
+  }
+  const citasMismoDia = await Cita.find(filtro).select("horaCita area especialistaId especialistaNombre").lean();
+  const conflicto = citasMismoDia.find((c) => normalizeHourStr(c.horaCita) === targetNorm) || null;
+  if (!conflicto) return null;
+
+  const resolved = await resolverEspecialistaCita({
+    clientId,
+    area: conflicto.area,
+    especialistaId: conflicto.especialistaId,
+    especialistaNombre: conflicto.especialistaNombre
+  });
+  return {
+    ...conflicto,
+    especialistaNombre: resolved.especialistaNombre || ""
+  };
+}
+
+function formatMensajeConflicto(fechaCitaStr, horaCita, conflicto) {
+  const fechaFmt = String(fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+  const areaLabel = getAreaLabel(conflicto?.area);
+  const atiendeTexto = conflicto?.especialistaNombre
+    ? `Atiende: ${conflicto.especialistaNombre} (${areaLabel})`
+    : areaLabel;
+  return `El horario ${horaCita} del ${fechaFmt} ya está ocupado — ${atiendeTexto}.`;
+}
+
 
 export const crearCita = async (req, res) => {
   console.log("- Crear cita: Creando una nueva cita...");
   try {
-    const { nombres, apellidoPaterno, apellidoMaterno, edad, telefono, email, fechaCitaStr, horaCita, area, clientId } = req.body;
+    const { nombres, apellidoPaterno, apellidoMaterno, edad, telefono, email, fechaCitaStr, horaCita, area, clientId, especialistaId, especialistaNombre } = req.body;
 
     if (!nombres || !apellidoPaterno || !edad || !telefono || !fechaCitaStr || !horaCita || !area || !clientId) {
       return res.status(400).json({ message: "Todos los campos obligatorios deben ser completados" });
+    }
+
+    // Validar que el horario no esté ocupado en ningún perfil/área de la clínica
+    const conflicto = await buscarConflictoHorario({ clientId, fechaCitaStr, horaCita });
+    if (conflicto) {
+      return res.status(409).json({
+        code: "SLOT_OCCUPIED",
+        message: formatMensajeConflicto(fechaCitaStr, horaCita, conflicto)
+      });
     }
 
     // 1. Verificar si el paciente ya existe de forma robusta por nombres, apellidos separados y teléfono, O amarrado por email
@@ -114,10 +260,14 @@ export const crearCita = async (req, res) => {
 
     // 3. Registrar la cita
     const fechaCita = new Date(fechaCitaStr);
+    const espResuelto = await resolverEspecialistaCita({
+      clientId,
+      area,
+      especialistaId,
+      especialistaNombre
+    });
 
     const nuevaCita = new Cita({
-      especialistaId: especialistaId || undefined,
-      especialistaNombre: (especialistaNombre || "").trim(),
       nombres,
       apellidoPaterno,
       apellidoMaterno: apellidoMaterno || "",
@@ -128,8 +278,8 @@ export const crearCita = async (req, res) => {
       fechaCitaStr,
       horaCita,
       area,
-      especialistaId: especialistaId || undefined,
-      especialistaNombre: (especialistaNombre || "").trim(),
+      especialistaId: espResuelto.especialistaId,
+      especialistaNombre: espResuelto.especialistaNombre,
       identificadorPaciente,
       esNuevoPaciente,
       clientId
@@ -147,6 +297,7 @@ export const crearCita = async (req, res) => {
         area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: nuevaCita._id,
+        especialistaId: nuevaCita.especialistaId || null,
         identificadorPaciente: nuevaCita.identificadorPaciente,
         clientId
       });
@@ -174,6 +325,19 @@ export const crearCitaManual = async (req, res) => {
       return res.status(400).json({ message: "Todos los campos obligatorios deben ser completados" });
     }
 
+    // Validar que el horario no esté ocupado en ningún perfil/área de la clínica
+    const conflicto = await buscarConflictoHorario({
+      clientId: req.user.clientId,
+      fechaCitaStr,
+      horaCita
+    });
+    if (conflicto) {
+      return res.status(409).json({
+        code: "SLOT_OCCUPIED",
+        message: formatMensajeConflicto(fechaCitaStr, horaCita, conflicto)
+      });
+    }
+
     // Buscar al paciente existente por su identificadorPaciente y clínica
     const paciente = await Paciente.findOne({ identificadorPaciente, clientId: req.user.clientId });
     if (!paciente) {
@@ -185,6 +349,13 @@ export const crearCitaManual = async (req, res) => {
     const parts = (paciente.apellidos || "").trim().split(/\s+/);
     const paternal = paciente.apellidoPaterno || parts[0] || "No especificado";
     const maternal = paciente.apellidoMaterno || parts.slice(1).join(" ") || "";
+    const espResuelto = await resolverEspecialistaCita({
+      clientId: req.user.clientId,
+      area,
+      especialistaId: req.body.especialistaId,
+      especialistaNombre: req.body.especialistaNombre,
+      reqUser: req.user
+    });
 
     const nuevaCita = new Cita({
       nombres: paciente.nombres,
@@ -198,6 +369,8 @@ export const crearCitaManual = async (req, res) => {
       fechaCitaStr,
       horaCita,
       area,
+      especialistaId: espResuelto.especialistaId,
+      especialistaNombre: espResuelto.especialistaNombre,
       identificadorPaciente,
       esNuevoPaciente: false,
       clientId: req.user.clientId
@@ -219,6 +392,7 @@ export const crearCitaManual = async (req, res) => {
         area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: nuevaCita._id,
+        especialistaId: nuevaCita.especialistaId || (req.user?.role === "nutriologa" || req.user?.role === "fisioterapeuta" ? (req.user._id || req.user.id) : null),
         identificadorPaciente: nuevaCita.identificadorPaciente,
         clientId: req.user.clientId
       });
@@ -469,6 +643,7 @@ export const actualizarEstadoCita = async (req, res) => {
           area: citaExistente.area === "fisioterapia" || citaExistente.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
           type: "cancelled_appointment",
           citaId: citaExistente._id,
+          especialistaId: citaExistente.especialistaId || null,
           identificadorPaciente: citaExistente.identificadorPaciente,
           clientId: req.user.clientId
         });
@@ -531,6 +706,20 @@ export const actualizarCita = async (req, res) => {
       return res.status(400).json({ message: "La fecha y la hora son requeridas" });
     }
 
+    // Validar que el nuevo horario no choque con otra cita activa en ningún perfil/área
+    const conflicto = await buscarConflictoHorario({
+      clientId: req.user.clientId,
+      fechaCitaStr,
+      horaCita,
+      excludeCitaId: id
+    });
+    if (conflicto) {
+      return res.status(409).json({
+        code: "SLOT_OCCUPIED",
+        message: formatMensajeConflicto(fechaCitaStr, horaCita, conflicto)
+      });
+    }
+
     const fechaCita = new Date(fechaCitaStr);
 
     const updateFields = {
@@ -574,6 +763,7 @@ export const actualizarCita = async (req, res) => {
         area: citaActualizada.area === "fisioterapia" || citaActualizada.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: citaActualizada._id,
+        especialistaId: citaActualizada.especialistaId || null,
         identificadorPaciente: citaActualizada.identificadorPaciente,
         clientId: req.user.clientId
       });
@@ -603,6 +793,34 @@ export const crearCitaManualCompleta = async (req, res) => {
 
     if (listaCitas.length === 0 || !area) {
       return res.status(400).json({ message: "La fecha, hora y área de la cita son obligatorios" });
+    }
+
+    // Validar duplicados dentro de la misma solicitud y traslapes con cualquier perfil/área de la clínica
+    const slotsSolicitados = new Set();
+    for (const item of listaCitas) {
+      const fechaNorm = String(item.fechaCitaStr).substring(0, 10);
+      const horaNorm = normalizeHourStr(item.horaCita);
+      const slotKey = `${fechaNorm}|${horaNorm}`;
+      if (slotsSolicitados.has(slotKey)) {
+        const fechaFmt = fechaNorm.replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+        return res.status(409).json({
+          code: "DUPLICATE_SLOT",
+          message: `Seleccionaste dos veces el horario ${item.horaCita} del ${fechaFmt}.`
+        });
+      }
+      slotsSolicitados.add(slotKey);
+
+      const conflicto = await buscarConflictoHorario({
+        clientId: req.user.clientId,
+        fechaCitaStr: fechaNorm,
+        horaCita: item.horaCita
+      });
+      if (conflicto) {
+        return res.status(409).json({
+          code: "SLOT_OCCUPIED",
+          message: formatMensajeConflicto(fechaNorm, item.horaCita, conflicto)
+        });
+      }
     }
 
     let esNuevoPaciente = true;
@@ -703,7 +921,15 @@ export const crearCitaManualCompleta = async (req, res) => {
       email = pacienteExiste.email;
     }
 
-    // 3. Crear la(s) cita(s) programada(s)
+    // 3. Resolver especialista real y crear la(s) cita(s) programada(s)
+    const espResuelto = await resolverEspecialistaCita({
+      clientId: req.user.clientId,
+      area,
+      especialistaId,
+      especialistaNombre,
+      reqUser: req.user
+    });
+
     const nuevasCitas = [];
     for (const item of listaCitas) {
       const fechaCita = new Date(item.fechaCitaStr);
@@ -718,8 +944,8 @@ export const crearCitaManualCompleta = async (req, res) => {
         fechaCitaStr: item.fechaCitaStr,
         horaCita: item.horaCita,
         area,
-        especialistaId,
-        especialistaNombre,
+        especialistaId: espResuelto.especialistaId,
+        especialistaNombre: espResuelto.especialistaNombre,
         identificadorPaciente,
         esNuevoPaciente,
         clientId: req.user.clientId
@@ -737,12 +963,14 @@ export const crearCitaManualCompleta = async (req, res) => {
 
       for (const citaCreada of nuevasCitas) {
         const fechaFmt = String(citaCreada.fechaCitaStr).replace(/^(\d{4})-(\d{2})-(\d{2})$/, "$3/$2/$1");
+        const espTexto = citaCreada.especialistaNombre ? ` Especialista: ${citaCreada.especialistaNombre}.` : "";
         await Notification.create({
           title: "Nueva Cita Agendada",
-          description: `Cita de ${areaLabel} para ${nombres} ${apellidoPaterno || ""} agendada para el ${fechaFmt} a las ${citaCreada.horaCita}. Agendada por: ${agendadaPor}.`,
+          description: `Cita de ${areaLabel} para ${nombres} ${apellidoPaterno || ""} agendada para el ${fechaFmt} a las ${citaCreada.horaCita}.${espTexto} Agendada por: ${agendadaPor}.`,
           area: area === "fisioterapia" || area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
           type: "new_appointment",
           citaId: citaCreada._id,
+          especialistaId: citaCreada.especialistaId || null,
           identificadorPaciente: citaCreada.identificadorPaciente,
           clientId: req.user.clientId
         });
@@ -841,6 +1069,7 @@ export const cancelarCitaPublica = async (req, res) => {
         area: cita.area === "fisioterapia" || cita.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "cancelled_appointment",
         citaId: cita._id,
+        especialistaId: cita.especialistaId || null,
         identificadorPaciente: cita.identificadorPaciente,
         clientId
       });
@@ -879,6 +1108,20 @@ export const reagendarCitaPublica = async (req, res) => {
       }
     }
 
+    // Validar que el nuevo horario no esté ocupado en ningún perfil/área de la clínica
+    const conflicto = await buscarConflictoHorario({
+      clientId,
+      fechaCitaStr,
+      horaCita,
+      excludeCitaId: cita._id
+    });
+    if (conflicto) {
+      return res.status(409).json({
+        code: "SLOT_OCCUPIED",
+        message: formatMensajeConflicto(fechaCitaStr, horaCita, conflicto)
+      });
+    }
+
     const fechaAnterior = cita.fechaCitaStr;
     const horaAnterior = cita.horaCita;
 
@@ -906,6 +1149,7 @@ export const reagendarCitaPublica = async (req, res) => {
         area: cita.area === "fisioterapia" || cita.area === "fisioterapeuta" ? "fisioterapeuta" : "nutriologa",
         type: "new_appointment",
         citaId: cita._id,
+        especialistaId: cita.especialistaId || null,
         identificadorPaciente: cita.identificadorPaciente,
         clientId
       });

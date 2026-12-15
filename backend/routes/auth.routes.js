@@ -268,7 +268,7 @@ router.get('/users', verifyToken, checkRole('superadmin'), async (req, res) => {
 // Obtener empleados / especialistas de la clínica (accesible para cualquier usuario autenticado de la clínica)
 router.get('/empleados', verifyToken, async (req, res) => {
   try {
-    const filter = { role: { $ne: 'superadmin' } };
+    const filter = { role: { $ne: 'superadmin' }, ocultarEnAgenda: { $ne: true } };
     if (req.user && req.user.clientId) {
       filter.clientId = req.user.clientId;
     }

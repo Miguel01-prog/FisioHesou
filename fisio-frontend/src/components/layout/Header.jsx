@@ -145,7 +145,9 @@ export default function Header({
         setNotifications(prev => prev.filter((n) => n._id !== notif._id));
       }
 
-      if (notif.identificadorPaciente) {
+      if (userRole === "nutriologa") {
+        navigate("/nutriologa/agenda");
+      } else if (notif.identificadorPaciente) {
         navigate(`/${userRole}/paciente/${obfuscateId(notif.identificadorPaciente)}`);
       }
     } catch (err) {

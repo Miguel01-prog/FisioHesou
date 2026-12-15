@@ -181,7 +181,25 @@ export default function ModalAgendarCita({ paciente, onClose, onSaveSuccess = nu
       onClose();
     } catch (err) {
       console.error(err);
-      showError("Error", "No se pudo guardar la cita.");
+      const errMsg = err?.response?.data?.message || "No se pudo guardar la cita.";
+      if (err?.response?.status === 409) {
+        try {
+          const clientId = user?.client?._id || (typeof user?.client === "string" ? user.client : "");
+          const query = clientId ? `?clientId=${clientId}` : "";
+          const { data } = await api.get(`/horarios/${paciente.area}${query}`);
+          setBlockedDatesAdmin(data.blockedDatesAdmin || []);
+          setBlockedHoursAdmin(data.blockedHoursAdmin || {});
+          setBlockedNotesAdmin(data.blockedNotesAdmin || {});
+          setBlockedDatesPaciente(data.blockedDatesPaciente || []);
+          setBlockedHoursCitas(data.blockedHoursCitas || {});
+          setSelectedHour(null);
+        } catch {
+          // ignore refresh error
+        }
+        showError("Horario no disponible", errMsg);
+      } else {
+        showError("Error", errMsg);
+      }
     }
   };
 

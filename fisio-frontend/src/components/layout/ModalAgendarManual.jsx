@@ -5,7 +5,34 @@ import { showSuccess, showError } from "../../utils/alerts.js";
 import { FiCalendar, FiClock, FiPlusCircle, FiUsers, FiUserPlus, FiSearch, FiCheckCircle, FiX, FiUser } from "react-icons/fi";
 import { FaExclamationTriangle } from "react-icons/fa";
 import LoadingSpinner from "./LoadingSpinner.jsx";
-import { getUsuarioRol, isHourPassed } from "../../utils/utils.js";
+import { getUsuarioRol, isHourPassed, toLocalISODate } from "../../utils/utils.js";
+
+const normalizeAreaValue = (rawArea = "") => {
+  const lower = String(rawArea || "").toLowerCase();
+  if (lower.includes("nutri")) return "nutriologa";
+  return "fisioterapia";
+};
+
+const isHourMatch = (list = [], targetHour) => {
+  if (!Array.isArray(list) || !targetHour) return false;
+  const targetClean = String(targetHour).trim();
+  const targetHourNum = parseInt(targetClean.split(":")[0], 10);
+  const targetMinNum = parseInt(targetClean.split(":")[1] || "0", 10);
+
+  return list.some((h) => {
+    if (!h) return false;
+    const clean = String(h).trim();
+    if (clean === targetClean) return true;
+    const match = clean.match(/^(\d{1,2}):(\d{2})/);
+    if (!match) return false;
+    let hNum = parseInt(match[1], 10);
+    const mNum = parseInt(match[2], 10);
+    const upper = clean.toUpperCase();
+    if (upper.includes("PM") && hNum < 12) hNum += 12;
+    if (upper.includes("AM") && hNum === 12) hNum = 0;
+    return hNum === targetHourNum && mNum === targetMinNum;
+  });
+};
 
 export default function ModalAgendarManual({ selectedDateInitial, initialArea, onClose, onSaveSuccess }) {
   // Selector de Modo: 'registrado' (paciente existente) | 'nuevo' (escribir nombre/datos manualmente)
@@ -36,19 +63,28 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
   const userRole = user?.role || user?.rol || "fisioterapeuta";
   const defaultArea = getUsuarioRol(user) || (userRole === "nutriologa" ? "nutriologa" : "fisioterapia");
 
-  // Si es superadmin o administrador, dejamos elegir área. Si es especialista, lo tomamos de su sesión
+  // Si es superadmin o administrador/recepción, dejamos elegir área. Si es especialista, lo tomamos de su sesión
   const esEspecialista = userRole === "fisioterapeuta" || userRole === "nutriologa";
-  const [area, setArea] = useState(esEspecialista ? defaultArea : (initialArea || "fisioterapia"));
+  const [area, setArea] = useState(
+    esEspecialista ? normalizeAreaValue(defaultArea) : normalizeAreaValue(initialArea || "fisioterapia")
+  );
 
   const [selectedHour, setSelectedHour] = useState(null);
-  const [fechaActual, setFechaActual] = useState(selectedDateInitial || new Date().toISOString().split("T")[0]);
+  const [fechaActual, setFechaActual] = useState(selectedDateInitial || toLocalISODate(new Date()));
   const [citasLista, setCitasLista] = useState([]);
   const [availableHours, setAvailableHours] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [loadingHorarios, setLoadingHorarios] = useState(false);
 
   // Blockages states
+  const [blockedDatesAdmin, setBlockedDatesAdmin] = useState([]);
   const [blockedHoursAdmin, setBlockedHoursAdmin] = useState({});
+  const [blockedNotesAdmin, setBlockedNotesAdmin] = useState({});
   const [blockedHoursCitas, setBlockedHoursCitas] = useState({});
+
+  // Especialistas de la clínica (para asignación desde recepción/admin)
+  const [empleados, setEmpleados] = useState([]);
+  const [selectedEspecialistaId, setSelectedEspecialistaId] = useState("");
 
   const allHours = [
     "08:00", "09:00", "10:00", "11:00", "12:00",
@@ -82,43 +118,110 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
       }
     };
     fetchPacientes();
+
+    if (!esEspecialista) {
+      api.get("/auth/empleados")
+        .then(({ data }) => {
+          if (Array.isArray(data)) setEmpleados(data);
+        })
+        .catch((err) => console.error("Error al cargar especialistas:", err));
+    }
   }, []);
+
+  const especialistasDelArea = empleados.filter((emp) => {
+    const r = String(emp.role || "").toLowerCase();
+    if (area === "nutriologa") return r === "nutriologa";
+    return r === "fisioterapeuta";
+  });
+
+  useEffect(() => {
+    if (!esEspecialista) {
+      if (especialistasDelArea.length > 0) {
+        const stillValid = especialistasDelArea.some((e) => e._id === selectedEspecialistaId);
+        if (!stillValid) {
+          setSelectedEspecialistaId(especialistasDelArea[0]._id);
+        }
+      } else {
+        setSelectedEspecialistaId("");
+      }
+    }
+  }, [area, empleados]);
 
   useEffect(() => {
     if (!area) return;
+    let cancelled = false;
+
     const fetchBlockedDates = async () => {
+      setLoadingHorarios(true);
+      setSelectedHour(null);
       try {
         const clientId = user?.client?._id || (typeof user?.client === "string" ? user.client : "");
         const query = clientId ? `?clientId=${clientId}` : "";
         const { data } = await api.get(`/horarios/${area}${query}`);
+        if (cancelled) return;
+        setBlockedDatesAdmin(data.blockedDatesAdmin || []);
         setBlockedHoursAdmin(data.blockedHoursAdmin || {});
+        setBlockedNotesAdmin(data.blockedNotesAdmin || {});
         setBlockedHoursCitas(data.blockedHoursCitas || {});
       } catch (err) {
-        console.error("Error al obtener bloqueos:", err);
+        if (!cancelled) {
+          console.error("Error al obtener bloqueos:", err);
+          setBlockedDatesAdmin([]);
+          setBlockedHoursAdmin({});
+          setBlockedNotesAdmin({});
+          setBlockedHoursCitas({});
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingHorarios(false);
+        }
       }
     };
+
     fetchBlockedDates();
-  }, [area]);
+    return () => {
+      cancelled = true;
+    };
+  }, [area, fechaActual]);
+
+  const isDayFullBlocked = (iso) => {
+    if (!iso) return false;
+    const isSunday = new Date(iso + "T00:00:00").getDay() === 0;
+    if (user?.client?.blockSundays && isSunday) return true;
+    const horasAdmin = (blockedHoursAdmin[iso] || []).filter((h) => isHourMatch(allHours, h));
+    if (blockedDatesAdmin.includes(iso) && (horasAdmin.length === 0 || horasAdmin.length >= allHours.length)) {
+      return true;
+    }
+    return false;
+  };
 
   useEffect(() => {
     if (fechaActual) {
       calculateAvailableHours(fechaActual);
     }
-  }, [fechaActual, blockedHoursAdmin, blockedHoursCitas, citasLista]);
+  }, [fechaActual, area, blockedDatesAdmin, blockedHoursAdmin, blockedHoursCitas, citasLista]);
 
   const calculateAvailableHours = (iso) => {
+    if (isDayFullBlocked(iso)) {
+      setAvailableHours([]);
+      setSelectedHour(null);
+      return;
+    }
+
     const bloqueadasAdmin = blockedHoursAdmin[iso] || [];
     const bloqueadasPacientes = blockedHoursCitas[iso] || [];
     const enLista = citasLista.filter((c) => c.fechaCitaStr === iso).map((c) => c.horaCita);
-    const bloqueadas = [...new Set([...bloqueadasAdmin, ...bloqueadasPacientes, ...enLista])];
 
     const disponibles = allHours.filter((h) => {
-      if (bloqueadas.includes(h)) return false;
+      if (isHourMatch(bloqueadasAdmin, h)) return false;
+      if (isHourMatch(bloqueadasPacientes, h)) return false;
+      if (isHourMatch(enLista, h)) return false;
       if (isHourPassed(h, iso)) return false;
       return true;
     });
 
     setAvailableHours(disponibles);
+    setSelectedHour((prev) => (prev && !disponibles.includes(prev) ? null : prev));
   };
 
   const handleAgregarCitaALista = () => {
@@ -137,8 +240,10 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
     setCitasLista((prev) => prev.filter((_, i) => i !== index));
   };
 
-  // Filtrado de pacientes registrados
+  // Filtrado de pacientes registrados (estrictamente por área seleccionada: Fisioterapia y Nutrición no comparten pacientes)
   const pacientesFiltrados = pacientes.filter((p) => {
+    const pArea = normalizeAreaValue(p.area);
+    if (pArea !== area) return false;
     if (!searchPacienteQuery.trim()) return true;
     const q = searchPacienteQuery.toLowerCase().trim();
     const nombreCompleto = `${p.nombres || ""} ${p.apellidoPaterno || ""} ${p.apellidoMaterno || ""} ${p.apellidos || ""}`.toLowerCase();
@@ -146,6 +251,8 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
     const id = (p.identificadorPaciente || "").toLowerCase();
     return nombreCompleto.includes(q) || tel.includes(q) || id.includes(q);
   });
+
+  const esAreaNutricion = area === "nutriologa";
 
   const handleGuardarCita = async () => {
     const todasLasCitas = [...citasLista];
@@ -157,13 +264,20 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
       return showError("Hora requerida", "Selecciona al menos una fecha y hora antes de confirmar.");
     }
 
-    // Tomar automáticamente el especialista de la sesión actual
-    const especialistaId = user?._id || user?.id || undefined;
-    const especialistaNombre = user?.name || user?.nombre || "";
+    // Resolver especialista: si es especialista toma sesión actual; si es recepción/admin toma el seleccionado del área (nunca el nombre del usuario de recepción/admin)
+    const espElegido = !esEspecialista
+      ? (especialistasDelArea.find((e) => e._id === selectedEspecialistaId) || especialistasDelArea[0] || null)
+      : null;
+    const especialistaId = esEspecialista
+      ? (user?._id || user?.id || undefined)
+      : (espElegido?._id || undefined);
+    const especialistaNombre = esEspecialista
+      ? (user?.name || user?.nombre || "")
+      : (espElegido?.name || "");
 
     let payload = {};
 
-    if (modo === "registrado") {
+    if (!esAreaNutricion && modo === "registrado") {
       if (!selectedPaciente) {
         return showError("Paciente requerido", "Por favor selecciona un paciente registrado de la lista.");
       }
@@ -188,18 +302,21 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
         especialistaNombre
       };
     } else {
-      // Modo Nuevo / Manual
+      // Modo Nuevo / Manual (y siempre para Nutrición)
+      if (esAreaNutricion && (!nombres.trim() || !apellidoPaterno.trim())) {
+        return showError("Datos requeridos", "Por favor ingresa el nombre y apellido paterno del paciente.");
+      }
       if (telefono && telefono.replace(/\D/g, "").length !== 10) {
         return showError("Teléfono inválido", "El número de teléfono debe constar exactamente de 10 dígitos.");
       }
 
       payload = {
-        nombres: nombres || undefined,
-        apellidoPaterno: apellidoPaterno || undefined,
-        apellidoMaterno: apellidoMaterno || undefined,
-        edad: edad ? Number(edad) : undefined,
-        telefono: telefono || undefined,
-        email: email || undefined,
+        nombres: nombres.trim() || undefined,
+        apellidoPaterno: apellidoPaterno.trim() || undefined,
+        apellidoMaterno: apellidoMaterno.trim() || undefined,
+        edad: !esAreaNutricion && edad ? Number(edad) : undefined,
+        telefono: telefono ? telefono.trim() : undefined,
+        email: email ? email.trim() : undefined,
         fechaCitaStr: todasLasCitas[0].fechaCitaStr,
         horaCita: todasLasCitas[0].horaCita,
         citasProgramadas: todasLasCitas,
@@ -216,21 +333,36 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
       if (onSaveSuccess) onSaveSuccess();
       onClose();
 
-      const nom = modo === "registrado" ? selectedPaciente.nombres || "el paciente" : nombres || "el paciente";
+      const nom = (!esAreaNutricion && modo === "registrado") ? selectedPaciente.nombres || "el paciente" : nombres || "el paciente";
       if (todasLasCitas.length > 1) {
         showSuccess("Citas agendadas", `Se agendaron con éxito ${todasLasCitas.length} citas para ${nom}.`);
-      } else if (data.datosIncompletos) {
+      } else if (data.datosIncompletos && !esAreaNutricion) {
         showSuccess(
           "Cita guardada (Incompleta)",
           `Se creó la cita con datos provisionales para el expediente debido a la falta de información.`
         );
       } else {
-        showSuccess("Cita manual agendada", `Se agendó la cita con éxito para ${nom}.`);
+        showSuccess("Cita agendada", `Se agendó la cita con éxito para ${nom}.`);
       }
     } catch (err) {
       console.error(err);
       const errMsg = err.response?.data?.message || "No se pudo agendar la cita manual.";
-      showError("Error", errMsg);
+      if (err.response?.status === 409) {
+        try {
+          const clientId = user?.client?._id || (typeof user?.client === "string" ? user.client : "");
+          const query = clientId ? `?clientId=${clientId}` : "";
+          const { data: freshBlocks } = await api.get(`/horarios/${area}${query}`);
+          setBlockedDatesAdmin(freshBlocks.blockedDatesAdmin || []);
+          setBlockedHoursAdmin(freshBlocks.blockedHoursAdmin || {});
+          setBlockedNotesAdmin(freshBlocks.blockedNotesAdmin || {});
+          setBlockedHoursCitas(freshBlocks.blockedHoursCitas || {});
+        } catch {
+          // ignore refresh error
+        }
+        showError("Horario no disponible", errMsg);
+      } else {
+        showError("Error", errMsg);
+      }
     } finally {
       setLoading(false);
     }
@@ -258,63 +390,65 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
           <FiPlusCircle style={{ color: "var(--primary)" }} /> Agendar Cita Manual
         </h4>
 
-        {/* Pestañas para alternar entre Paciente Registrado y Registro Manual */}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "1fr 1fr",
-            gap: "6px",
-            background: "rgba(99, 102, 241, 0.08)",
-            padding: "4px",
-            borderRadius: "10px",
-            marginBottom: "0.9rem"
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setModo("registrado")}
+        {/* Pestañas para alternar entre Paciente Registrado y Registro Manual (ocultas en Nutrición) */}
+        {!esAreaNutricion && (
+          <div
             style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
+              display: "grid",
+              gridTemplateColumns: "1fr 1fr",
               gap: "6px",
-              padding: "8px 10px",
-              fontSize: "0.82rem",
-              fontWeight: modo === "registrado" ? "700" : "500",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer",
-              transition: "all 0.2s ease",
-              background: modo === "registrado" ? "var(--primary, #6366f1)" : "transparent",
-              color: modo === "registrado" ? "#ffffff" : "var(--text-main, #334155)",
-              boxShadow: modo === "registrado" ? "0 2px 8px rgba(99, 102, 241, 0.3)" : "none"
+              background: "rgba(99, 102, 241, 0.08)",
+              padding: "4px",
+              borderRadius: "10px",
+              marginBottom: "0.9rem"
             }}
           >
-            <FiUsers size={15} /> Pacientes Registrados
-          </button>
-          <button
-            type="button"
-            onClick={() => setModo("nuevo")}
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              gap: "6px",
-              padding: "8px 10px",
-              fontSize: "0.82rem",
-              fontWeight: modo === "nuevo" ? "700" : "500",
-              border: "none",
-              borderRadius: "8px",
-              cursor: "pointer",
-              transition: "all 0.2s ease",
-              background: modo === "nuevo" ? "var(--primary, #6366f1)" : "transparent",
-              color: modo === "nuevo" ? "#ffffff" : "var(--text-main, #334155)",
-              boxShadow: modo === "nuevo" ? "0 2px 8px rgba(99, 102, 241, 0.3)" : "none"
-            }}
-          >
-            <FiUserPlus size={15} /> Poner Nombre (Manual)
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setModo("registrado")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                padding: "8px 10px",
+                fontSize: "0.82rem",
+                fontWeight: modo === "registrado" ? "700" : "500",
+                border: "none",
+                borderRadius: "8px",
+                cursor: "pointer",
+                transition: "all 0.2s ease",
+                background: modo === "registrado" ? "var(--primary, #6366f1)" : "transparent",
+                color: modo === "registrado" ? "#ffffff" : "var(--text-main, #334155)",
+                boxShadow: modo === "registrado" ? "0 2px 8px rgba(99, 102, 241, 0.3)" : "none"
+              }}
+            >
+              <FiUsers size={15} /> Pacientes Registrados
+            </button>
+            <button
+              type="button"
+              onClick={() => setModo("nuevo")}
+              style={{
+                display: "flex",
+                alignItems: "center",
+                justifyContent: "center",
+                gap: "6px",
+                padding: "8px 10px",
+                fontSize: "0.82rem",
+                fontWeight: modo === "nuevo" ? "700" : "500",
+                border: "none",
+                borderRadius: "8px",
+                cursor: "pointer",
+                transition: "all 0.2s ease",
+                background: modo === "nuevo" ? "var(--primary, #6366f1)" : "transparent",
+                color: modo === "nuevo" ? "#ffffff" : "var(--text-main, #334155)",
+                boxShadow: modo === "nuevo" ? "0 2px 8px rgba(99, 102, 241, 0.3)" : "none"
+              }}
+            >
+              <FiUserPlus size={15} /> Poner Nombre (Manual)
+            </button>
+          </div>
+        )}
 
         {/* Selector de Día / Fecha */}
         <div
@@ -339,7 +473,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
             type="date"
             className="input"
             value={fechaActual}
-            min={new Date().toISOString().split("T")[0]}
+            min={toLocalISODate(new Date())}
             onChange={(e) => {
               setFechaActual(e.target.value);
               setSelectedHour(null);
@@ -357,17 +491,86 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
           />
         </div>
 
+        {/* Selector de Área visible para administradores y recepción ANTES de elegir paciente */}
+        {!esEspecialista && (
+          <div className="form-row" style={{ display: "flex", flexDirection: "column", gap: "0.4rem", margin: "0 0 0.9rem 0" }}>
+            <label className="form-label" style={{ fontSize: "0.82rem", fontWeight: "600", color: "var(--text-main)", margin: 0 }}>
+              Área de Especialidad
+            </label>
+            <select
+              className="input"
+              value={area}
+              onChange={(e) => {
+                const nuevaArea = normalizeAreaValue(e.target.value);
+                setArea(nuevaArea);
+                setSelectedPaciente(null);
+                setSearchPacienteQuery("");
+                setSelectedHour(null);
+                setCitasLista([]);
+              }}
+              style={{
+                width: "100%",
+                height: "44px",
+                padding: "0.55rem 1rem",
+                fontSize: "0.92rem",
+                fontWeight: "600",
+                borderRadius: "10px",
+                border: "1.5px solid rgba(99, 102, 241, 0.25)",
+                background: "#ffffff",
+                color: "var(--text-main)",
+                cursor: "pointer",
+                boxShadow: "0 1px 3px rgba(0, 0, 0, 0.05)",
+                outline: "none"
+              }}
+            >
+              <option value="fisioterapia">Fisioterapia</option>
+              <option value="nutriologa">Nutrición</option>
+            </select>
+
+            {especialistasDelArea.length > 0 && (
+              <div style={{ display: "flex", flexDirection: "column", gap: "0.3rem", marginTop: "0.35rem" }}>
+                <label className="form-label" style={{ fontSize: "0.78rem", fontWeight: "600", color: "var(--text-main)", margin: 0 }}>
+                  Especialista ({area === "nutriologa" ? "Nutrición" : "Fisioterapia"})
+                </label>
+                <select
+                  className="input"
+                  value={selectedEspecialistaId}
+                  onChange={(e) => setSelectedEspecialistaId(e.target.value)}
+                  style={{
+                    width: "100%",
+                    height: "40px",
+                    padding: "0.45rem 0.9rem",
+                    fontSize: "0.86rem",
+                    fontWeight: "600",
+                    borderRadius: "8px",
+                    border: "1px solid rgba(99, 102, 241, 0.25)",
+                    background: "#ffffff",
+                    color: "var(--text-main)",
+                    cursor: "pointer"
+                  }}
+                >
+                  {especialistasDelArea.map((esp) => (
+                    <option key={esp._id} value={esp._id}>
+                      {esp.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+
         <div className="form" style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
 
           {/* ======================================================== */}
-          {/* OPCIÓN 1: PACIENTE YA REGISTRADO                         */}
+          {/* OPCIÓN 1: PACIENTE YA REGISTRADO (solo Fisioterapia)     */}
           {/* ======================================================== */}
-          {modo === "registrado" && (
+          {!esAreaNutricion && modo === "registrado" && (
             <div style={{ display: "flex", flexDirection: "column", gap: "0.5rem" }}>
               {!selectedPaciente ? (
                 <>
                   <label className="form-label" style={{ fontSize: "0.78rem", fontWeight: "600", margin: 0 }}>
-                    Buscar Paciente Registrado:
+                    Buscar Paciente Registrado ({area === "nutriologa" ? "Nutrición" : "Fisioterapia"}):
                   </label>
                   <div style={{ position: "relative" }}>
                     <FiSearch
@@ -450,7 +653,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
                             onClick={() => {
                               setSelectedPaciente(p);
                               if (p.area && !esEspecialista) {
-                                setArea(p.area);
+                                setArea(normalizeAreaValue(p.area));
                               }
                             }}
                             style={{
@@ -568,7 +771,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
           {/* ======================================================== */}
           {/* OPCIÓN 2: NUEVO PACIENTE / PONER NOMBRE MANUALMENTE      */}
           {/* ======================================================== */}
-          {modo === "nuevo" && (
+          {(esAreaNutricion || modo === "nuevo") && (
             <>
               {/* Fila 1: Nombres y Apellido Paterno */}
               <div className="form-row" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
@@ -596,7 +799,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
                 </div>
               </div>
 
-              {/* Fila 2: Apellido Materno y Edad */}
+              {/* Fila 2: Apellido Materno (y Edad solo en Fisioterapia) */}
               <div className="form-row" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
                 <div style={{ flex: "1 1 180px" }}>
                   <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Apellido materno (Opcional)</label>
@@ -609,23 +812,27 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
                     style={{ height: "38px", fontSize: "0.85rem" }}
                   />
                 </div>
-                <div style={{ flex: "1 1 80px" }}>
-                  <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Edad</label>
-                  <input
-                    type="number"
-                    className="input"
-                    placeholder="Ej. 25"
-                    value={edad}
-                    onChange={(e) => setEdad(e.target.value)}
-                    style={{ height: "38px", fontSize: "0.85rem" }}
-                  />
-                </div>
+                {!esAreaNutricion && (
+                  <div style={{ flex: "1 1 80px" }}>
+                    <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Edad</label>
+                    <input
+                      type="number"
+                      className="input"
+                      placeholder="Ej. 25"
+                      value={edad}
+                      onChange={(e) => setEdad(e.target.value)}
+                      style={{ height: "38px", fontSize: "0.85rem" }}
+                    />
+                  </div>
+                )}
               </div>
 
-              {/* Fila 3: Teléfono y Email */}
+              {/* Fila 3: Teléfono y Email (opcionales en Nutrición) */}
               <div className="form-row" style={{ display: "flex", gap: "0.75rem", flexWrap: "wrap" }}>
                 <div style={{ flex: "1 1 180px" }}>
-                  <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Teléfono</label>
+                  <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>
+                    {esAreaNutricion ? "Teléfono (Opcional)" : "Teléfono"}
+                  </label>
                   <input
                     type="tel"
                     className="input"
@@ -637,7 +844,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
                   />
                 </div>
                 <div style={{ flex: "1 1 180px" }}>
-                  <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Email (Opcional)</label>
+                  <label className="form-label" style={{ fontSize: "0.75rem", marginBottom: "0.15rem" }}>Correo electrónico (Opcional)</label>
                   <input
                     type="email"
                     className="input"
@@ -651,48 +858,43 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
             </>
           )}
 
-          {/* Selector de Área visible para administradores y recepción */}
-          {!esEspecialista && (
-            <div className="form-row" style={{ display: "flex", flexDirection: "column", gap: "0.4rem", margin: "0.85rem 0" }}>
-              <label className="form-label" style={{ fontSize: "0.82rem", fontWeight: "600", color: "var(--text-main)", margin: 0 }}>
-                Área de Especialidad
-              </label>
-              <select
-                className="input"
-                value={area}
-                onChange={(e) => setArea(e.target.value)}
-                style={{
-                  width: "100%",
-                  height: "46px",
-                  padding: "0.6rem 1rem",
-                  fontSize: "0.92rem",
-                  fontWeight: "600",
-                  borderRadius: "10px",
-                  border: "1.5px solid rgba(99, 102, 241, 0.25)",
-                  background: "#ffffff",
-                  color: "var(--text-main)",
-                  cursor: "pointer",
-                  boxShadow: "0 1px 3px rgba(0, 0, 0, 0.05)",
-                  outline: "none"
-                }}
-              >
-                <option value="fisioterapia">Fisioterapia</option>
-                <option value="nutriologa">Nutrición</option>
-              </select>
-            </div>
-          )}
-
           {/* Horas del día */}
           <div className="form-row" style={{ display: "flex", flexDirection: "column", gap: "0.35rem" }}>
-            <label className="form-label" style={{ display: "flex", alignItems: "center", gap: "0.3rem", fontSize: "0.75rem" }}>
-              <FiClock size={12} /> Horas Disponibles para {formatDateDDMMYYYY(fechaActual)}:
+            <label className="form-label" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.3rem", fontSize: "0.75rem", flexWrap: "wrap" }}>
+              <span style={{ display: "inline-flex", alignItems: "center", gap: "0.3rem" }}>
+                <FiClock size={12} /> Horas Disponibles ({area === "nutriologa" ? "Nutrición" : "Fisioterapia"}) para {formatDateDDMMYYYY(fechaActual)}:
+              </span>
+              {!loadingHorarios && (
+                <span style={{ fontSize: "0.72rem", fontWeight: 700, color: availableHours.length > 0 ? "#10b981" : "var(--danger)" }}>
+                  {availableHours.length} {availableHours.length === 1 ? "disponible" : "disponibles"}
+                </span>
+              )}
             </label>
-            {availableHours.length > 0 ? (
+
+            {blockedNotesAdmin[fechaActual] && (
+              <div style={{
+                fontSize: "0.75rem",
+                color: "#b91c1c",
+                background: "rgba(239, 68, 68, 0.08)",
+                border: "1px solid rgba(239, 68, 68, 0.2)",
+                borderRadius: "6px",
+                padding: "4px 8px"
+              }}>
+                <strong>Nota de bloqueo:</strong> {blockedNotesAdmin[fechaActual]}
+              </div>
+            )}
+
+            {loadingHorarios ? (
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", padding: "0.75rem 0", fontSize: "0.82rem", color: "var(--text-muted)" }}>
+                <LoadingSpinner size="small" />
+                <span>Consultando horarios disponibles de {area === "nutriologa" ? "Nutrición" : "Fisioterapia"}...</span>
+              </div>
+            ) : availableHours.length > 0 ? (
               <div className="hours-grid-modern">
                 {allHours.filter((h) => !isHourPassed(h, fechaActual)).map((hour) => {
-                  const isBlockedAdmin = blockedHoursAdmin[fechaActual]?.includes(hour);
-                  const isBlockedPaciente = blockedHoursCitas[fechaActual]?.includes(hour);
-                  const isEnLista = citasLista.some((c) => c.fechaCitaStr === fechaActual && c.horaCita === hour);
+                  const isBlockedAdmin = isHourMatch(blockedHoursAdmin[fechaActual] || [], hour);
+                  const isBlockedPaciente = isHourMatch(blockedHoursCitas[fechaActual] || [], hour);
+                  const isEnLista = citasLista.some((c) => c.fechaCitaStr === fechaActual && isHourMatch([c.horaCita], hour));
                   const isAvailable = availableHours.includes(hour);
                   const isSelected = selectedHour === hour;
 
@@ -706,7 +908,15 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
                         ${isAvailable ? "" : "disabled"}
                         ${isSelected ? "selected-hour" : ""}`}
                       disabled={!isAvailable || isEnLista}
-                      title={isEnLista ? "Ya agregada a la lista" : ""}
+                      title={
+                        isEnLista
+                          ? "Ya agregada a la lista"
+                          : isBlockedAdmin
+                            ? "Horario bloqueado por administración"
+                            : isBlockedPaciente
+                              ? "Horario ocupado por otra cita"
+                              : `Seleccionar ${hour}`
+                      }
                       onClick={() => isAvailable && !isEnLista && setSelectedHour(hour)}
                     >
                       {hour} {isEnLista ? "✓" : ""}
@@ -716,7 +926,11 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
               </div>
             ) : (
               <p style={{ color: "var(--danger)", fontSize: "0.8rem", fontWeight: "500", margin: "0.15rem 0" }}>
-                No hay horarios disponibles para esta fecha.
+                {user?.client?.blockSundays && fechaActual && new Date(fechaActual + "T00:00:00").getDay() === 0
+                  ? "Los domingos están bloqueados por configuración de la clínica."
+                  : isDayFullBlocked(fechaActual)
+                    ? `Día completo bloqueado para ${area === "nutriologa" ? "Nutrición" : "Fisioterapia"}.`
+                    : `No hay horarios disponibles de ${area === "nutriologa" ? "Nutrición" : "Fisioterapia"} para esta fecha.`}
               </p>
             )}
 
@@ -835,7 +1049,7 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
           )}
 
           {/* Advertencias según el modo */}
-          {modo === "nuevo" && (!nombres.trim() || !apellidoPaterno.trim() || !telefono.trim()) && (
+          {!esAreaNutricion && modo === "nuevo" && (!nombres.trim() || !apellidoPaterno.trim() || !telefono.trim()) && (
             <p style={{ color: "var(--warning)", fontSize: "0.75rem", margin: "0.15rem 0", fontWeight: "600", lineHeight: "1.3", display: "flex", alignItems: "center", gap: "4px" }}>
               <FaExclamationTriangle size={11} /> Faltan datos relevantes. Se generarán datos provisionales.
             </p>
@@ -862,18 +1076,21 @@ export default function ModalAgendarManual({ selectedDateInitial, initialArea, o
             disabled={
               loading ||
               (citasLista.length === 0 && !selectedHour) ||
-              (modo === "registrado" && !selectedPaciente)
+              (!esAreaNutricion && modo === "registrado" && !selectedPaciente) ||
+              (esAreaNutricion && (!nombres.trim() || !apellidoPaterno.trim()))
             }
           >
             {loading
               ? "Confirmando..."
-              : modo === "registrado" && !selectedPaciente
+              : (!esAreaNutricion && modo === "registrado" && !selectedPaciente)
                 ? "Selecciona un paciente"
-                : citasLista.length + (selectedHour ? 1 : 0) === 0
-                  ? "Selecciona una hora"
-                  : citasLista.length + (selectedHour ? 1 : 0) > 1
-                    ? `Confirmar ${citasLista.length + (selectedHour ? 1 : 0)} Citas`
-                    : "Confirmar Cita"}
+                : (esAreaNutricion && (!nombres.trim() || !apellidoPaterno.trim()))
+                  ? "Ingresa nombre y apellido"
+                  : citasLista.length + (selectedHour ? 1 : 0) === 0
+                    ? "Selecciona una hora"
+                    : citasLista.length + (selectedHour ? 1 : 0) > 1
+                      ? `Confirmar ${citasLista.length + (selectedHour ? 1 : 0)} Citas`
+                      : "Confirmar Cita"}
           </button>
         </div>
 
