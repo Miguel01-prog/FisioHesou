@@ -277,7 +277,10 @@ export const actualizarHistorial = async (req, res) => {
     await session.commitTransaction();
     session.endSession();
 
-    const historialActualizado = await Historial.findById(historialExistente._id).populate(
+    const historialActualizado = await Historial.findOne({
+      _id: historialExistente._id,
+      clientId: req.user.clientId
+    }).populate(
       "soapFK"
     );
 

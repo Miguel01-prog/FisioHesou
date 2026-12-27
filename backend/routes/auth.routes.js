@@ -4,13 +4,13 @@ import Client from '../models/client.model.js';
 import bcrypt from 'bcryptjs'; 
 import jwt from 'jsonwebtoken';
 import { v4 as uuidv4 } from 'uuid';
-import { verifyToken, checkRole } from '../libs/auth.middleware.js';
+import { verifyToken, checkRole, getJwtSecret } from '../libs/auth.middleware.js';
 
 console.log('[auth.routes.js] cargado correctamente');
 
 
 const router = Router();
-const SECRET = process.env.JWT_SECRET || 'mi_secreto_superseguro'; // Usa variable de entorno
+const SECRET = getJwtSecret();
 
 router.get('/test', (req, res) => {
   res.json({ message: 'Ruta /api/test funcionando' });
@@ -18,7 +18,7 @@ router.get('/test', (req, res) => {
 
 
 router.post('/register', verifyToken, checkRole('superadmin'), async (req, res) => {
-  console.log(' POST /api/register recibido', req.body);  // <--- agrega esto para depurar
+  console.log('POST /api/register recibido:', { email: req.body?.email, role: req.body?.role });
   try {
     const { email, password, role, name, clientId } = req.body;
 

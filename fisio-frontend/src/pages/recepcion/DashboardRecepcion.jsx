@@ -18,7 +18,8 @@ import {
   FiAlertCircle,
   FiBox,
   FiPhone,
-  FiX
+  FiX,
+  FiFileText
 } from 'react-icons/fi';
 import { FaPhoneAlt } from 'react-icons/fa';
 
@@ -178,13 +179,36 @@ export default function DashboardRecepcion() {
         />
       )}
 
-      <div style={{ marginBottom: '1.75rem' }}>
-        <h1 style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--primary)', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
-          Panel de Recepción
-        </h1>
-        <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
-          Gestión de cobros de consultas y paquetes de hoy ({formatDateDDMMYYYY(toLocalISODate(new Date()))}).
-        </p>
+      <div style={{ marginBottom: '1.75rem', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.85rem' }}>
+        <div>
+          <h1 style={{ fontSize: '1.6rem', fontWeight: '800', color: 'var(--primary)', margin: '0 0 4px 0', display: 'flex', alignItems: 'center', gap: '10px' }}>
+            Panel de Recepción
+          </h1>
+          <p style={{ color: 'var(--text-muted)', fontSize: '0.9rem', margin: 0 }}>
+            Gestión de cobros de consultas y paquetes de hoy ({formatDateDDMMYYYY(toLocalISODate(new Date()))}).
+          </p>
+        </div>
+
+        <button
+          type="button"
+          className="btn btn-primary"
+          onClick={() => navigate('/recepcionista/facturacion')}
+          style={{
+            background: 'linear-gradient(135deg, var(--primary, #6366f1) 0%, var(--primary-hover, #4f46e5) 100%)',
+            border: 'none',
+            padding: '0.62rem 1.15rem',
+            borderRadius: '10px',
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '8px',
+            fontWeight: '700',
+            fontSize: '0.88rem',
+            cursor: 'pointer',
+            boxShadow: '0 4px 12px var(--primary-glow, rgba(99, 102, 241, 0.28))'
+          }}
+        >
+          <FiFileText size={16} /> Facturación
+        </button>
       </div>
 
       {/* 📊 Tarjetas de Métricas de Cobro y Citas por Área */}
@@ -487,21 +511,45 @@ export default function DashboardRecepcion() {
                       {/* Acción de Cobro y Cancelación */}
                       <td style={{ padding: '0.85rem 0.5rem', textAlign: 'right' }}>
                         {p.esCobrado ? (
-                          <span
-                            style={{
-                              display: 'inline-flex',
-                              alignItems: 'center',
-                              gap: '6px',
-                              background: 'rgba(16, 185, 129, 0.12)',
-                              color: '#10b981',
-                              padding: '5px 12px',
-                              borderRadius: '7px',
-                              fontSize: '0.82rem',
-                              fontWeight: '700'
-                            }}
-                          >
-                            <FiCheckCircle size={13} /> Cobrado
-                          </span>
+                          <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end' }}>
+                            <span
+                              style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: '6px',
+                                background: 'rgba(16, 185, 129, 0.12)',
+                                color: '#10b981',
+                                padding: '5px 12px',
+                                borderRadius: '7px',
+                                fontSize: '0.82rem',
+                                fontWeight: '700'
+                              }}
+                            >
+                              <FiCheckCircle size={13} /> Cobrado
+                            </span>
+                            {p.identificadorPaciente && (
+                              <button
+                                type="button"
+                                onClick={() => navigate(`/recepcionista/facturacion?paciente=${encodeURIComponent(p.identificadorPaciente)}`)}
+                                style={{
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                  gap: '5px',
+                                  background: 'rgba(99, 102, 241, 0.1)',
+                                  color: 'var(--primary, #6366f1)',
+                                  border: '1px solid rgba(99, 102, 241, 0.28)',
+                                  padding: '5px 10px',
+                                  borderRadius: '7px',
+                                  fontSize: '0.8rem',
+                                  fontWeight: '700',
+                                  cursor: 'pointer'
+                                }}
+                                title="Ir a facturación de este paciente"
+                              >
+                                <FiFileText size={13} /> Facturar
+                              </button>
+                            )}
+                          </div>
                         ) : (
                           <div style={{ display: 'inline-flex', gap: '8px', alignItems: 'center', justifyContent: 'flex-end' }}>
                             <button
@@ -652,22 +700,47 @@ export default function DashboardRecepcion() {
                     {/* Botones de Acción de Cobro y Cancelación en Móvil */}
                     <div style={{ marginTop: '0.25rem' }}>
                       {p.esCobrado ? (
-                        <div
-                          style={{
-                            width: '100%',
-                            padding: '8px',
-                            background: 'rgba(16, 185, 129, 0.1)',
-                            color: '#10b981',
-                            borderRadius: '8px',
-                            fontWeight: '700',
-                            fontSize: '0.85rem',
-                            display: 'flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            gap: '6px'
-                          }}
-                        >
-                          <FiCheckCircle size={15} /> Sesión Cobrada
+                        <div style={{ display: 'flex', gap: '8px' }}>
+                          <div
+                            style={{
+                              flex: 1,
+                              padding: '8px',
+                              background: 'rgba(16, 185, 129, 0.1)',
+                              color: '#10b981',
+                              borderRadius: '8px',
+                              fontWeight: '700',
+                              fontSize: '0.85rem',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              gap: '6px'
+                            }}
+                          >
+                            <FiCheckCircle size={15} /> Cobrada
+                          </div>
+                          {p.identificadorPaciente && (
+                            <button
+                              type="button"
+                              onClick={() => navigate(`/recepcionista/facturacion?paciente=${encodeURIComponent(p.identificadorPaciente)}`)}
+                              style={{
+                                flex: 1,
+                                padding: '8px',
+                                background: 'rgba(99, 102, 241, 0.1)',
+                                color: 'var(--primary, #6366f1)',
+                                border: '1px solid rgba(99, 102, 241, 0.3)',
+                                borderRadius: '8px',
+                                fontWeight: '700',
+                                fontSize: '0.85rem',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                gap: '6px',
+                                cursor: 'pointer'
+                              }}
+                            >
+                              <FiFileText size={14} /> Facturar
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <div style={{ display: 'flex', gap: '8px' }}>

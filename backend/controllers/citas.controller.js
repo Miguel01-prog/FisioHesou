@@ -43,6 +43,8 @@ function generarIdentificadorPaciente(nombres, apellidos, telefono) {
   return crypto.createHash("sha256").update(base).digest("hex").slice(0, 10);
 }
 
+const escapeRegex = (str = "") => String(str || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 // Normaliza una hora (ej. "8:00", "08:00", "3:00 PM") a "HH:MM" para evitar traslapes por formato
 function normalizeHourStr(horaStr = "") {
   if (!horaStr) return "";
@@ -207,9 +209,9 @@ export const crearCita = async (req, res) => {
         clientId,
         $or: [
           {
-            nombres: { $regex: new RegExp(`^${nombres.trim()}$`, "i") },
-            apellidoPaterno: { $regex: new RegExp(`^${apellidoPaterno.trim()}$`, "i") },
-            apellidoMaterno: { $regex: new RegExp(`^${(apellidoMaterno || "").trim()}$`, "i") },
+            nombres: { $regex: new RegExp(`^${escapeRegex(nombres.trim())}$`, "i") },
+            apellidoPaterno: { $regex: new RegExp(`^${escapeRegex(apellidoPaterno.trim())}$`, "i") },
+            apellidoMaterno: { $regex: new RegExp(`^${escapeRegex((apellidoMaterno || "").trim())}$`, "i") },
             telefono: telefono.trim()
           },
           {
@@ -220,9 +222,9 @@ export const crearCita = async (req, res) => {
     } else {
       pacienteExiste = await Paciente.findOne({
         clientId,
-        nombres: { $regex: new RegExp(`^${nombres.trim()}$`, "i") },
-        apellidoPaterno: { $regex: new RegExp(`^${apellidoPaterno.trim()}$`, "i") },
-        apellidoMaterno: { $regex: new RegExp(`^${(apellidoMaterno || "").trim()}$`, "i") },
+        nombres: { $regex: new RegExp(`^${escapeRegex(nombres.trim())}$`, "i") },
+        apellidoPaterno: { $regex: new RegExp(`^${escapeRegex(apellidoPaterno.trim())}$`, "i") },
+        apellidoMaterno: { $regex: new RegExp(`^${escapeRegex((apellidoMaterno || "").trim())}$`, "i") },
         telefono: telefono.trim()
       });
     }
@@ -849,9 +851,9 @@ export const crearCitaManualCompleta = async (req, res) => {
           clientId: req.user.clientId,
           $or: [
             {
-              nombres: { $regex: new RegExp(`^${nombres.trim()}$`, "i") },
-              apellidoPaterno: { $regex: new RegExp(`^${apellidoPaterno.trim()}$`, "i") },
-              apellidoMaterno: { $regex: new RegExp(`^${(apellidoMaterno || "").trim()}$`, "i") },
+              nombres: { $regex: new RegExp(`^${escapeRegex(nombres.trim())}$`, "i") },
+              apellidoPaterno: { $regex: new RegExp(`^${escapeRegex(apellidoPaterno.trim())}$`, "i") },
+              apellidoMaterno: { $regex: new RegExp(`^${escapeRegex((apellidoMaterno || "").trim())}$`, "i") },
               telefono: telefono.trim()
             },
             {
@@ -862,9 +864,9 @@ export const crearCitaManualCompleta = async (req, res) => {
       } else {
         pacienteExiste = await Paciente.findOne({
           clientId: req.user.clientId,
-          nombres: { $regex: new RegExp(`^${nombres.trim()}$`, "i") },
-          apellidoPaterno: { $regex: new RegExp(`^${apellidoPaterno.trim()}$`, "i") },
-          apellidoMaterno: { $regex: new RegExp(`^${(apellidoMaterno || "").trim()}$`, "i") },
+          nombres: { $regex: new RegExp(`^${escapeRegex(nombres.trim())}$`, "i") },
+          apellidoPaterno: { $regex: new RegExp(`^${escapeRegex(apellidoPaterno.trim())}$`, "i") },
+          apellidoMaterno: { $regex: new RegExp(`^${escapeRegex((apellidoMaterno || "").trim())}$`, "i") },
           telefono: telefono.trim()
         });
       }
@@ -1011,8 +1013,16 @@ export const consultarCitasPublicas = async (req, res) => {
 
     const resultado = citas.map((c) => {
       const hoursRemaining = getHoursUntilAppointment(c.fechaCitaStr, c.horaCita);
+      // Minimizar exposición de datos personales en consulta pública (sin email, edad ni identificador de expediente)
+      const inicialApellido = c.apellidoPaterno ? `${c.apellidoPaterno.charAt(0)}.` : "";
       return {
-        ...c.toObject(),
+        _id: c._id,
+        nombres: c.nombres,
+        apellidos: inicialApellido,
+        fechaCitaStr: c.fechaCitaStr,
+        horaCita: c.horaCita,
+        area: c.area,
+        estado: c.estado,
         hoursRemaining: Math.round(hoursRemaining * 10) / 10,
         canModify: hoursRemaining >= 24 && c.estado === "Programado"
       };

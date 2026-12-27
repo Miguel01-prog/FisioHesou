@@ -2,7 +2,18 @@ import jwt from 'jsonwebtoken';
 import dotenv from 'dotenv';
 dotenv.config();
 
-const SECRET = process.env.JWT_SECRET || 'mi_secreto_superseguro'; 
+export const getJwtSecret = () => {
+  const secret = process.env.JWT_SECRET;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('JWT_SECRET es obligatorio en entorno de producción');
+    }
+    return 'dev_only_local_jwt_secret_change_in_prod';
+  }
+  return secret;
+};
+
+const SECRET = getJwtSecret();
 
 export const verifyToken = (req, res, next) => {
   let token = req.cookies?.token;

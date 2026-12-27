@@ -8,7 +8,7 @@ const router = express.Router();
 router.get("/subdomain/:subdomain", obtenerClientePorSubdomain);
 
 // Rutas protegidas solo para superadmin global y administradores
-router.put("/branding/me", verifyToken, actualizarBrandingCliente);
+router.put("/branding/me", verifyToken, checkRole("fisioterapeuta", "administrador", "superadmin"), actualizarBrandingCliente);
 router.get("/stats", verifyToken, checkRole("superadmin"), obtenerStatsSuperadmin);
 router.get("/", verifyToken, checkRole("superadmin"), obtenerClientes);
 router.post("/", verifyToken, checkRole("superadmin"), crearCliente);

@@ -80,6 +80,25 @@ const movimientoCajaSchema = new mongoose.Schema(
       type: String,
       default: "",
       trim: true
+    },
+    facturado: {
+      type: Boolean,
+      default: false,
+      index: true
+    },
+    facturaId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: "Factura",
+      default: null
+    },
+    facturaFolio: {
+      type: String,
+      default: "",
+      trim: true
+    },
+    fechaFacturacion: {
+      type: Date,
+      default: null
     }
   },
   {

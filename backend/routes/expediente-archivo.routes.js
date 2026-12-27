@@ -1,4 +1,4 @@
-﻿import express from "express";
+import express from "express";
 import multer from "multer";
 import path from "path";
 import fs from "fs";
@@ -8,11 +8,11 @@ import {
   eliminarArchivo,
   actualizarArchivo 
 } from "../controllers/expediente-archivo.controller.js";
-import { verifyToken } from "../libs/auth.middleware.js";
+import { verifyToken, checkRole } from "../libs/auth.middleware.js";
 
 const router = express.Router();
 
-router.use(verifyToken);
+router.use(verifyToken, checkRole("fisioterapeuta", "administrador", "superadmin"));
 
 // Configuración de multer para guardar fotos de radiografías, recetas y expedientes
 const storage = multer.diskStorage({

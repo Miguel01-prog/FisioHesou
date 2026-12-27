@@ -37,7 +37,8 @@ export const obtenerSuscripciones = async (req, res) => {
       filter.area = area;
     }
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), "i");
+      const escaped = search.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
       filter.$or = [
         { pacienteNombre: regex },
         { identificadorPaciente: regex },
@@ -134,7 +135,7 @@ export const crearSuscripciones = async (req, res) => {
       let pId = pacienteId;
 
       if (!nombre && pId) {
-        const pac = await Paciente.findById(pId);
+        const pac = await Paciente.findOne({ _id: pId, clientId: req.user.clientId });
         if (pac) {
           nombre = `${pac.nombres} ${pac.apellidos || `${pac.apellidoPaterno || ""} ${pac.apellidoMaterno || ""}`}`.trim();
           tel = pac.telefono || "";
@@ -669,7 +670,9 @@ export const reasignarPlanSuscripcion = async (req, res) => {
       return res.status(404).json({ success: false, message: "Registro no encontrado" });
     }
 
-    const nuevoPlan = await PlanCosto.findById(nuevoPlanId);
+    const nuevoPlan = await PlanCosto.findOne(
+      req.user.role === "superadmin" ? { _id: nuevoPlanId } : { _id: nuevoPlanId, clientId }
+    );
     if (!nuevoPlan) {
       return res.status(404).json({ success: false, message: "El nuevo plan seleccionado no existe" });
     }

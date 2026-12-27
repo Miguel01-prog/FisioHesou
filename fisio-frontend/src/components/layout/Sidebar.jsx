@@ -14,7 +14,8 @@ import {
   FiBookOpen,
   FiActivity,
   FiLogOut,
-  FiCpu
+  FiCpu,
+  FiFileText
 } from 'react-icons/fi';
 
 /**
@@ -81,6 +82,7 @@ export default function Sidebar({
         return [
           { label: 'Dashboard de Cobros', icon: <FiGrid />, path: '/recepcionista' },
           { label: 'Agenda de Citas', icon: <FiCalendar />, path: '/recepcionista/agenda' },
+          { label: 'Facturación', icon: <FiFileText />, path: '/recepcionista/facturacion' },
           {
             label: 'Configuración',
             icon: <FiSettings />,
@@ -108,6 +110,7 @@ export default function Sidebar({
           { key: "finanzas", label: "Finanzas", path: "#", icon: "FiDollarSign", active: true, parentKey: null },
           { key: "movimientos_caja", label: "Movimientos de Caja", path: "movimientos-caja", icon: "FiDollarSign", active: true, parentKey: "finanzas" },
           { key: "suscripciones", label: "Suscripción de Pacientes", path: "suscripciones-pacientes", icon: "FiUserCheck", active: true, parentKey: "finanzas" },
+          { key: "facturacion", label: "Facturación", path: "facturacion", icon: "FiFileText", active: true, parentKey: "finanzas" },
           { key: "configuracion", label: "Configuración", path: "#", icon: "FiSettings", active: true, parentKey: null },
           { key: "bloquear", label: "Bloquear días", path: "bloquear", icon: "FiClock", active: true, parentKey: "configuracion" },
           { key: "ejercicios", label: "Ejercicios", path: "ejercicios", icon: "FiActivity", active: true, parentKey: "configuracion" },
@@ -169,6 +172,21 @@ export default function Sidebar({
         parentModules.sort((a, b) => getPriority(a) - getPriority(b));
 
         // 3. Construir la navegación principal
+        // Garantizar que Facturación aparezca siempre dentro de Finanzas si el módulo de Finanzas está activo
+        const finanzasParentKey = parentModules.find(
+          (pm) => (pm.key || "").toLowerCase() === "finanzas" || (pm.label || "").toLowerCase().includes("finanz")
+        )?.key;
+        if (finanzasParentKey && Array.isArray(childrenMap[finanzasParentKey]) && childrenMap[finanzasParentKey].length > 0) {
+          const hasFacturacion = childrenMap[finanzasParentKey].some((item) => item.path === `/${role}/facturacion`);
+          if (!hasFacturacion) {
+            childrenMap[finanzasParentKey].push({
+              label: "Facturación",
+              icon: <FiFileText />,
+              path: `/${role}/facturacion`
+            });
+          }
+        }
+
         parentModules.forEach((pm) => {
           if (pm.path === "#") {
             const children = childrenMap[pm.key] || [];

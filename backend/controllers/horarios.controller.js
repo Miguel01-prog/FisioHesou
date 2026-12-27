@@ -1,6 +1,7 @@
 import Horarios from "../models/horarios.model.js";
 import Cita from "../models/cita.model.js";
 import User from "../models/user.model.js";
+import { getJwtSecret } from "../libs/auth.middleware.js";
 
 // Convierte "YYYY-MM-DD" en Date sin errores de zona horaria
 const toDate = (fechaStr) => new Date(fechaStr + "T00:00:00.000Z");
@@ -107,9 +108,10 @@ export const crearOBloquear = async (req, res) => {
 
 export const obtenerBloqueos = async (req, res) => {
   const { area } = req.params;
-  let clientId = req.user?.clientId || req.query.clientId;
+  let clientId = req.user?.clientId || null;
+  let isAuthenticated = Boolean(req.user);
 
-  if (!clientId) {
+  if (!isAuthenticated) {
     try {
       const authHeader = req.headers.authorization;
       const token =
@@ -117,12 +119,19 @@ export const obtenerBloqueos = async (req, res) => {
         req.cookies?.token;
       if (token) {
         const jwt = (await import("jsonwebtoken")).default;
-        const decoded = jwt.verify(token, process.env.JWT_SECRET || "mi_secreto_superseguro");
-        clientId = decoded?.clientId;
+        const decoded = jwt.verify(token, getJwtSecret());
+        if (decoded?.clientId) {
+          clientId = decoded.clientId;
+          isAuthenticated = true;
+        }
       }
     } catch (err) {
-      // ignore
+      // Token inválido o ausente: tratar como consulta pública
     }
+  }
+
+  if (!clientId) {
+    clientId = req.query.clientId;
   }
 
   if (!clientId) {
@@ -295,14 +304,20 @@ export const obtenerBloqueos = async (req, res) => {
 
     const blockedDatesPacienteUnique = Array.from(blockedDatesPacienteSet);
 
-    res.status(200).json({
+    const responsePayload = {
       blockedDatesAdmin,
       blockedHoursAdmin,
       blockedNotesAdmin,
       blockedDatesPaciente: blockedDatesPacienteUnique,
       blockedHoursCitas,
-      occupiedSlotsByDate,
-    });
+    };
+
+    // Solo devolver el detalle con nombres de especialistas a usuarios autenticados de la clínica
+    if (isAuthenticated) {
+      responsePayload.occupiedSlotsByDate = occupiedSlotsByDate;
+    }
+
+    res.status(200).json(responsePayload);
   } catch (e) {
     console.error("Error al obtener bloqueos:", e);
     res.status(500).json({ error: e.message });

@@ -11,7 +11,11 @@ const pagoSchema = new mongoose.Schema({
   fecha: { type: Date, default: Date.now },
   monto: { type: Number, required: true },
   metodoPago: { type: String, enum: ["efectivo", "transferencia", "tarjeta", "otro"], default: "efectivo" },
-  nota: { type: String, default: "" }
+  nota: { type: String, default: "" },
+  facturado: { type: Boolean, default: false },
+  facturaId: { type: mongoose.Schema.Types.ObjectId, ref: "Factura", default: null },
+  facturaFolio: { type: String, default: "", trim: true },
+  fechaFacturacion: { type: Date, default: null }
 });
 
 const suscripcionPacienteSchema = new mongoose.Schema(

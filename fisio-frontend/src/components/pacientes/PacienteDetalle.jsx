@@ -3,11 +3,14 @@ import CardPaciente from "../pacientes/CardPaciente.jsx";
 import { useNavigate, useParams } from "react-router-dom";
 import React, { useEffect, useState } from "react";
 import api from "../../api.js";
-import { FaEye, FaFolderOpen, FaNotesMedical, FaPlus, FaCalendarAlt, FaTrashAlt, FaExclamationCircle, FaMoneyBillWave } from "react-icons/fa";
+import { FaEye, FaFolderOpen, FaNotesMedical, FaPlus, FaCalendarAlt, FaTrashAlt, FaExclamationCircle, FaMoneyBillWave, FaFileInvoiceDollar, FaEdit } from "react-icons/fa";
 import LoadingSpinner from "../layout/LoadingSpinner.jsx";
 import { useAuth } from "../../context/AuthContext.jsx";
 import ModalAgendarCita from "../layout/ModalAgendarCita.jsx";
 import ModalHistorialCitas from "../layout/ModalHistorialCitas.jsx";
+import DatosFacturacionForm from "../finanzas/DatosFacturacionForm.jsx";
+import { getRegimenLabel, getUsoCfdiLabel, tieneDatosFiscalesCompletos } from "../../utils/satCatalogs.js";
+import "../finanzas/Facturacion.css";
 import { showSuccess, showError, showConfirm } from "../../utils/alerts.js";
 
 export default function PacienteDetalle() {
@@ -20,6 +23,7 @@ export default function PacienteDetalle() {
   const [citas, setCitas] = useState([]);
   const [showModalCita, setShowModalCita] = useState(false);
   const [showModalHistorial, setShowModalHistorial] = useState(false);
+  const [editandoFacturacion, setEditandoFacturacion] = useState(false);
   const [citaParaReagendar, setCitaParaReagendar] = useState(null);
   const [cargando, setCargando] = useState(true);
   const { user } = useAuth();
@@ -165,6 +169,123 @@ export default function PacienteDetalle() {
                 tieneAdeudo={tieneAdeudo}
                 adeudoCount={citasConAdeudoPendiente.length}
               />
+            )}
+
+            {/* Tarjeta de Datos de Facturación (SAT) */}
+            {paciente && (
+              <div className="auth-card auth-card-detail" style={{ marginTop: 0 }}>
+                <div className="profile-actions-header" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '0.55rem', flexWrap: 'wrap' }}>
+                    <FaFileInvoiceDollar size={17} style={{ color: 'var(--primary, #6366f1)' }} />
+                    <h3 className="title_card" style={{ margin: 0 }}>
+                      Datos de Facturación (SAT)
+                    </h3>
+                    <span className={`fact-rfc-pill ${tieneDatosFiscalesCompletos(paciente.datosFacturacion) ? "ready" : "missing"}`}>
+                      {tieneDatosFiscalesCompletos(paciente.datosFacturacion) ? "Completo" : "Sin registrar"}
+                    </span>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                    {!editandoFacturacion && (
+                      <button
+                        type="button"
+                        onClick={() => setEditandoFacturacion(true)}
+                        style={{
+                          background: 'rgba(99, 102, 241, 0.12)',
+                          color: 'var(--primary, #6366f1)',
+                          border: '1px solid rgba(99, 102, 241, 0.28)',
+                          padding: '6px 11px',
+                          borderRadius: '7px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          fontSize: '0.8rem',
+                          fontWeight: '600',
+                          margin: 0
+                        }}
+                      >
+                        <FaEdit size={12} /> {tieneDatosFiscalesCompletos(paciente.datosFacturacion) ? "Editar datos" : "Agregar datos"}
+                      </button>
+                    )}
+
+                    {(rolePath === "fisioterapeuta" || rolePath === "recepcionista") && (
+                      <button
+                        type="button"
+                        onClick={() => navigate(`/${rolePath}/facturacion?paciente=${encodeURIComponent(paciente.identificadorPaciente || id)}`)}
+                        style={{
+                          background: 'linear-gradient(135deg, var(--primary, #6366f1) 0%, var(--primary-hover, #4f46e5) 100%)',
+                          color: '#ffffff',
+                          border: 'none',
+                          padding: '6px 12px',
+                          borderRadius: '7px',
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '0.35rem',
+                          fontSize: '0.8rem',
+                          fontWeight: '600',
+                          margin: 0
+                        }}
+                      >
+                        <FaFileInvoiceDollar size={12} /> Ir a Facturación
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                <div style={{ marginTop: '0.9rem' }}>
+                  {editandoFacturacion ? (
+                    <DatosFacturacionForm
+                      identificadorPaciente={paciente.identificadorPaciente || id}
+                      pacienteNombre={`${paciente.nombres || ""} ${paciente.apellidos || `${paciente.apellidoPaterno || ""} ${paciente.apellidoMaterno || ""}`}`.trim()}
+                      pacienteEmail={paciente.email || ""}
+                      datosIniciales={paciente.datosFacturacion}
+                      compact
+                      onCancel={() => setEditandoFacturacion(false)}
+                      onSaved={(nuevosDatos) => {
+                        setPaciente((prev) => {
+                          const updated = prev ? { ...prev, datosFacturacion: nuevosDatos } : prev;
+                          if (updated) localStorage.setItem("dataPaciente", JSON.stringify(updated));
+                          return updated;
+                        });
+                        setEditandoFacturacion(false);
+                      }}
+                    />
+                  ) : tieneDatosFiscalesCompletos(paciente.datosFacturacion) ? (
+                    <div className="df-summary-grid">
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">RFC</span>
+                        <span className="df-summary-val">{paciente.datosFacturacion.rfc}</span>
+                      </div>
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">Razón Social / Nombre Fiscal</span>
+                        <span className="df-summary-val">{paciente.datosFacturacion.razonSocial}</span>
+                      </div>
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">Régimen Fiscal</span>
+                        <span className="df-summary-val">{getRegimenLabel(paciente.datosFacturacion.regimenFiscal)}</span>
+                      </div>
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">Código Postal</span>
+                        <span className="df-summary-val">{paciente.datosFacturacion.codigoPostal}</span>
+                      </div>
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">Uso de CFDI</span>
+                        <span className="df-summary-val">{getUsoCfdiLabel(paciente.datosFacturacion.usoCfdi)}</span>
+                      </div>
+                      <div className="df-summary-item">
+                        <span className="df-summary-label">Correo de Facturación</span>
+                        <span className="df-summary-val">{paciente.datosFacturacion.correoFacturacion || "No especificado"}</span>
+                      </div>
+                    </div>
+                  ) : (
+                    <p style={{ margin: 0, fontSize: '0.86rem', color: 'var(--text-muted, #64748b)' }}>
+                      Este paciente aún no tiene datos fiscales guardados. Haz clic en <strong>Agregar datos</strong> para capturar RFC, Razón Social, Régimen Fiscal, CP y Uso de CFDI.
+                    </p>
+                  )}
+                </div>
+              </div>
             )}
 
             {/* Banner de Alerta de Adeudo Pendiente 

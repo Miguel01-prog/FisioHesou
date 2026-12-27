@@ -69,7 +69,8 @@ export const obtenerMovimientosCaja = async (req, res) => {
     }
 
     if (busqueda && busqueda.trim()) {
-      const regex = new RegExp(busqueda.trim(), "i");
+      const escaped = busqueda.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const regex = new RegExp(escaped, "i");
       filtro.$or = [
         { concepto: regex },
         { pacienteNombre: regex },

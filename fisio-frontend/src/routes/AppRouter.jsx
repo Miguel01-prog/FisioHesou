@@ -41,6 +41,7 @@ import NotaDetalle from '../components/notas/DetalleNota.jsx';
 // Finanzas
 import SuscripcionesPacientes from '../components/finanzas/SuscripcionesPacientes.jsx';
 import MovimientosEfectivo from '../components/finanzas/MovimientosEfectivo.jsx';
+import Facturacion from '../components/finanzas/Facturacion.jsx';
 
 
 
@@ -71,6 +72,7 @@ export default function AppRouter() {
       >
         <Route index element={<DashboardRecepcion />} />
         <Route path="agenda" element={<AgendaCitas />} />
+        <Route path="facturacion" element={<Facturacion />} />
         <Route path="bloquear" element={<CalendarioBloqueo />} />
         <Route path="bloquear-horario" element={<CalendarioBloqueo />} />
         <Route path="ejercicios" element={<ConfiguracionEjercicios />} />
@@ -125,6 +127,7 @@ export default function AppRouter() {
         <Route path="movimientos" element={<MovimientosEfectivo />} />
         <Route path="suscripciones-pacientes" element={<SuscripcionesPacientes />} />
         <Route path="suscripciones" element={<SuscripcionesPacientes />} />
+        <Route path="facturacion" element={<Facturacion />} />
         <Route path="planes" element={<PlanesYCobros />} />
         <Route path="planes-cobros" element={<PlanesYCobros />} />
         <Route path="planes-y-costos" element={<PlanesYCobros />} />

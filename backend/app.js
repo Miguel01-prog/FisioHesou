@@ -20,6 +20,7 @@ import expedienteArchivosRoutes from "./routes/expediente-archivo.routes.js";
 import costosPlanesRoutes from "./routes/costos-planes.routes.js";
 import suscripcionesRoutes from "./routes/suscripciones.routes.js";
 import movimientosCajaRoutes from "./routes/movimientos-caja.routes.js";
+import facturacionRoutes from "./routes/facturacion.routes.js";
 import path from "path";
 
 const app = express();
@@ -58,11 +59,12 @@ const allowedOrigins = [
   "http://127.0.0.1:5173",
   "http://127.0.0.1:5174",
   "http://127.0.0.1:5175",
-  "http://127.0.0.1:3000"
+  "http://127.0.0.1:3000",
+  "https://fisio-hesou.vercel.app"
 ];
 
 if (process.env.FRONTEND_URL) {
-  const envOrigins = process.env.FRONTEND_URL.split(",").map(o => o.trim());
+  const envOrigins = process.env.FRONTEND_URL.split(",").map(o => o.trim()).filter(Boolean);
   allowedOrigins.push(...envOrigins);
 }
 
@@ -72,16 +74,6 @@ app.use(cors({
 
     if (allowedOrigins.indexOf(origin) !== -1) {
       return callback(null, true);
-    }
-
-    // Automatically allow Vercel domains
-    try {
-      const hostname = new URL(origin).hostname;
-      if (hostname.endsWith(".vercel.app")) {
-        return callback(null, true);
-      }
-    } catch (e) {
-      // Invalid URL format
     }
 
     callback(new Error("No permitido por la política de CORS de la aplicación"));
@@ -94,16 +86,26 @@ app.use(express.urlencoded({ extended: true, limit: "15mb" }));
 app.use((req, res, next) => {
   if (req.body) mongoSanitize.sanitize(req.body);
   if (req.params) mongoSanitize.sanitize(req.params);
+  if (req.query) mongoSanitize.sanitize(req.query);
   next();
 });
 app.use(cookieParser());
+
+// Bloquear acceso estático público a cualquier archivo fiscal (.zip) que pudiera existir en /uploads/facturas
+app.use("/uploads/facturas", (req, res) => {
+  return res.status(403).json({ ok: false, message: "Acceso restringido. Usa el endpoint autenticado de facturación." });
+});
 
 // Servir archivos estáticos para las imágenes y documentos PDF
 app.use(
   "/uploads",
   (req, res, next) => {
     res.removeHeader("X-Frame-Options");
-    res.setHeader("Access-Control-Allow-Origin", "*");
+    const reqOrigin = req.headers.origin;
+    if (reqOrigin && allowedOrigins.includes(reqOrigin)) {
+      res.setHeader("Access-Control-Allow-Origin", reqOrigin);
+      res.setHeader("Vary", "Origin");
+    }
     res.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
     next();
   },
@@ -125,6 +127,7 @@ app.use("/api/modules", moduleRoutes);
 app.use("/api/costos-planes", costosPlanesRoutes);
 app.use("/api/suscripciones-pacientes", suscripcionesRoutes);
 app.use("/api/movimientos-caja", movimientosCajaRoutes);
+app.use("/api/facturacion", facturacionRoutes);
 app.use("/api/expediente-archivos", expedienteArchivosRoutes);
 
 export default app;

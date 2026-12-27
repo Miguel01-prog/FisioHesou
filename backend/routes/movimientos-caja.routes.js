@@ -5,11 +5,11 @@ import {
   completarSesionConCobro,
   eliminarMovimientoCaja
 } from "../controllers/movimientos-caja.controller.js";
-import { verifyToken } from "../libs/auth.middleware.js";
+import { verifyToken, checkRole } from "../libs/auth.middleware.js";
 
 const router = express.Router();
 
-router.use(verifyToken);
+router.use(verifyToken, checkRole("fisioterapeuta", "recepcionista", "administrador", "superadmin"));
 
 router.get("/", obtenerMovimientosCaja);
 router.post("/", crearMovimientoCaja);

@@ -11,11 +11,11 @@ import {
   reasignarPlanSuscripcion,
   obtenerEstadoSesionPaciente
 } from "../controllers/suscripciones.controller.js";
-import { verifyToken } from "../libs/auth.middleware.js";
+import { verifyToken, checkRole } from "../libs/auth.middleware.js";
 
 const router = express.Router();
 
-router.use(verifyToken);
+router.use(verifyToken, checkRole("fisioterapeuta", "recepcionista", "administrador", "superadmin"));
 
 router.get("/paciente/:identificadorPaciente/estado-sesion", obtenerEstadoSesionPaciente);
 router.get("/", obtenerSuscripciones);

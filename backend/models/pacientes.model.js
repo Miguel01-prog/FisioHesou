@@ -12,6 +12,14 @@ const pacienteSchema = new mongoose.Schema({
   area: { type: String, required: true },       
   fechaRegistro: { type: Date, default: Date.now },
   esNuevo: { type: Boolean, default: true },
+  datosFacturacion: {
+    rfc: { type: String, default: "", trim: true, uppercase: true },
+    razonSocial: { type: String, default: "", trim: true },
+    regimenFiscal: { type: String, default: "", trim: true },
+    codigoPostal: { type: String, default: "", trim: true },
+    usoCfdi: { type: String, default: "D01", trim: true },
+    correoFacturacion: { type: String, default: "", trim: true, lowercase: true }
+  },
   clientId: { type: mongoose.Schema.Types.ObjectId, ref: 'Client', required: true }
 });
 

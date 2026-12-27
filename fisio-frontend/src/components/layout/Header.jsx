@@ -298,6 +298,14 @@ export default function Header({
     ) {
       list.push({ label: 'Finanzas', path: null });
       list.push({ label: 'Suscripción de Pacientes', path: location.pathname });
+    } else if (page === 'movimientos-caja' || page === 'movimientos') {
+      list.push({ label: 'Finanzas', path: null });
+      list.push({ label: 'Movimientos de Caja', path: location.pathname });
+    } else if (page === 'facturacion') {
+      if (pathParts[0] !== 'recepcionista') {
+        list.push({ label: 'Finanzas', path: null });
+      }
+      list.push({ label: 'Facturación', path: location.pathname });
     } else {
       list.push({ label: page ? page.charAt(0).toUpperCase() + page.slice(1) : 'Resumen' });
     }
